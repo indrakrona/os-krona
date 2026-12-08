@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, RefreshCw } from 'lucide-react';
+import { Copy, ExternalLink, RefreshCw } from 'lucide-react';
+import { put } from '../lib/api';
 import { useStore, useMe } from '../store';
 import { get, post } from '../lib/api';
 import { TopShell } from './LocationView';
 
 interface Status {
   configured: boolean;
+  canStoreSettings: boolean;
+  clientId: string | null;
+  redirectUri: string;
+  origin: string;
   connected: boolean;
   email: string | null;
   rootUrl: string | null;
@@ -25,6 +30,7 @@ export function DriveView() {
   const [st, setSt] = useState<Status | null>(null);
   const [err, setErr] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [editing, setEditing] = useState(false);
 
   const load = () => get<Status>('/api/drive/status').then(setSt, (e) => setErr((e as Error).message));
   useEffect(() => {
@@ -63,21 +69,22 @@ export function DriveView() {
           </p>
           {note && <p className={note.ok ? 'drive__ok' : 'auth__err'} role="status">{note.text}</p>}
           {err && <p className="auth__err">{err}</p>}
-          {st && !st.connected && (
+          {st && owner && (!st.configured || editing) && <AppForm st={st} onSaved={() => { setEditing(false); void load(); }} onCancel={st.configured ? () => setEditing(false) : undefined} />}
+          {st && !st.connected && st.configured && !editing && (
             <section className="drive__card">
               <h2>Not connected</h2>
-              {!st.configured ? (
-                <p>Google sign-in is not set up on the server yet. It needs a Google Cloud client ID and secret.</p>
-              ) : owner ? (
+              {owner ? (
                 <>
                   <p>You will sign in with Google and allow K-OS to create and manage its own folders and files. K-OS cannot see anything else in your Drive.</p>
                   <button className="btn btn--primary" onClick={connect}>Connect Google Drive</button>
+                  <button type="button" className="auth__link" onClick={() => setEditing(true)}>Change the Google client ({st.clientId})</button>
                 </>
               ) : (
                 <p>An owner of this workspace can connect Google Drive.</p>
               )}
             </section>
           )}
+          {st && !st.configured && !owner && <section className="drive__card"><h2>Not set up</h2><p>An owner of this workspace can set up Google Drive.</p></section>}
           {st?.connected && (
             <section className="drive__card">
               <h2>Connected to {st.email}</h2>
@@ -106,5 +113,56 @@ export function DriveView() {
         </div>
       </div>
     </>
+  );
+}
+
+function CopyRow({ label, value }: { label: string; value: string }) {
+  const s = useStore();
+  return (
+    <div className="copyrow">
+      <span>{label}</span>
+      <code>{value}</code>
+      <button type="button" className="icon-btn" aria-label={`Copy ${label}`} onClick={() => navigator.clipboard?.writeText(value).then(() => s.toast('Copied'), () => s.toast('Select it and copy by hand'))}><Copy className="ic" /></button>
+    </div>
+  );
+}
+
+/** One-time: the Google Cloud OAuth client K-OS signs in with. */
+function AppForm({ st, onSaved, onCancel }: { st: Status; onSaved: () => void; onCancel?: () => void }) {
+  const s = useStore();
+  const [clientId, setClientId] = useState(st.clientId ?? '');
+  const [secret, setSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async () => {
+    setBusy(true);
+    setErr('');
+    try {
+      await put('/api/drive/app', { clientId, clientSecret: secret });
+      s.toast('Google sign-in saved');
+      onSaved();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  };
+  return (
+    <section className="drive__card">
+      <h2>Set up Google sign-in</h2>
+      <p>This is done once. In Google Cloud, create an OAuth client of the type "Web application" and give it these two values:</p>
+      <CopyRow label="Authorised JavaScript origin" value={st.origin} />
+      <CopyRow label="Authorised redirect URI" value={st.redirectUri} />
+      <p>Then paste the client ID and secret that Google shows you. The secret is stored encrypted and never shown again.</p>
+      {!st.canStoreSettings && <p className="auth__err">The server is missing SECRET_KEY, so it cannot store these yet.</p>}
+      <div className="row2">
+        <label className="fl"><span>Client ID</span><input type="text" value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="…apps.googleusercontent.com" spellCheck={false} autoComplete="off" /></label>
+        <label className="fl"><span>Client secret</span><input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="GOCSPX-…" autoComplete="off" /></label>
+      </div>
+      {err && <p className="auth__err">{err}</p>}
+      <div className="pp__acts">
+        <button className="btn btn--primary" disabled={busy || !clientId || !secret || !st.canStoreSettings} onClick={save}>Save</button>
+        {onCancel && <button className="btn btn--quiet" onClick={onCancel}>Cancel</button>}
+      </div>
+    </section>
   );
 }

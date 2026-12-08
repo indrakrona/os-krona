@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, unlinkSync } from 'fs';
 import { join, resolve } from 'path';
 import { and, eq } from 'drizzle-orm';
 import { schema, type DB } from '../db';
-import { DB_TOKEN, bad, config, forbidden, type MemberRow } from '../core/base';
+import { DB_TOKEN, bad, config, forbidden, str, type MemberRow } from '../core/base';
 import { hasSecretKey, open, seal } from '../core/secrets';
 import { uid } from '../domain/logic';
-import { DriveClient, DriveError, authUrl, exchangeCode, googleConfig, type FetchLike } from './google';
+import { DriveClient, DriveError, authUrl, envGoogleApp, exchangeCode, type FetchLike, type GoogleApp } from './google';
 
 export const uploadDir = () => {
   const dir = resolve(process.env.UPLOAD_DIR ?? './data/uploads');
@@ -61,9 +61,27 @@ export class DriveService implements OnModuleInit, OnModuleDestroy {
     return `${config().appUrl}/api/drive/callback`;
   }
 
-  configured() {
-    const g = googleConfig();
-    return !!g.clientId && !!g.clientSecret && hasSecretKey();
+  /** The Google client entered on the Drive page, or the server's GOOGLE_CLIENT_ID/SECRET. */
+  async app(ws: string): Promise<GoogleApp | null> {
+    if (!hasSecretKey()) return null;
+    const [a] = await this.db.select().from(schema.googleApps).where(eq(schema.googleApps.workspaceId, ws));
+    if (a) return { clientId: a.clientId, clientSecret: open(a.clientSecret) };
+    return envGoogleApp();
+  }
+
+  async setApp(me: MemberRow, raw: Record<string, unknown>) {
+    if (me.role !== 'owner') throw forbidden('Only owners can change the Google sign-in settings');
+    if (!hasSecretKey()) throw bad('The server needs SECRET_KEY set before it can store Google settings.');
+    const clientId = str(raw.clientId, 300).trim();
+    const clientSecret = str(raw.clientSecret, 300).trim();
+    if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) throw bad('The client ID ends with .apps.googleusercontent.com. Copy it from Google Cloud.');
+    if (clientSecret.length < 10) throw bad('Paste the client secret from Google Cloud.');
+    const values = { workspaceId: me.workspaceId, clientId, clientSecret: seal(clientSecret), updatedBy: me.id, updatedAt: new Date().toISOString() };
+    const [had] = await this.db.select({ id: schema.googleApps.workspaceId }).from(schema.googleApps).where(eq(schema.googleApps.workspaceId, me.workspaceId));
+    if (had) await this.db.update(schema.googleApps).set(values).where(eq(schema.googleApps.workspaceId, me.workspaceId));
+    else await this.db.insert(schema.googleApps).values(values);
+    this.clients.delete(me.workspaceId);
+    return { ok: true };
   }
 
   async account(ws: string) {
@@ -71,22 +89,25 @@ export class DriveService implements OnModuleInit, OnModuleDestroy {
     return a ?? null;
   }
 
-  client(a: typeof schema.driveAccounts.$inferSelect) {
+  async client(a: typeof schema.driveAccounts.$inferSelect) {
     const c = this.clients.get(a.workspaceId);
     if (c && c.token === a.refreshToken) return c.client;
-    const client = new DriveClient(open(a.refreshToken), this.fetchImpl);
+    const app = await this.app(a.workspaceId);
+    if (!app) throw new DriveError('Google sign-in settings are missing. Enter them on the Google Drive page.', 0, true);
+    const client = new DriveClient(app, open(a.refreshToken), this.fetchImpl);
     this.clients.set(a.workspaceId, { token: a.refreshToken, client });
     return client;
   }
 
   // Connecting ---------------------------------------------------------------
 
-  connectUrl(me: MemberRow) {
+  async connectUrl(me: MemberRow) {
     if (me.role !== 'owner') throw forbidden('Only owners can connect Google Drive');
-    if (!this.configured()) throw bad('Google sign-in is not set up on the server yet (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and SECRET_KEY).');
+    const app = await this.app(me.workspaceId);
+    if (!app) throw bad('Enter the Google client ID and secret first.');
     const state = uid('st-') + uid('');
     this.states.set(state, { memberId: me.id, workspaceId: me.workspaceId, until: Date.now() + 15 * 60e3 });
-    return { url: authUrl(this.redirectUri(), state) };
+    return { url: authUrl(app, this.redirectUri(), state) };
   }
 
   /** Google sends the owner back here after they allow access. */
@@ -94,10 +115,12 @@ export class DriveService implements OnModuleInit, OnModuleDestroy {
     const st = this.states.get(state);
     this.states.delete(state);
     if (!st || st.until < Date.now()) throw new DriveError('That sign-in took too long or was already used. Connect again.');
-    const { refreshToken, email } = await exchangeCode(this.fetchImpl, code, this.redirectUri());
     const ws = st.workspaceId;
+    const app = await this.app(ws);
+    if (!app) throw new DriveError('Google sign-in settings are missing.');
+    const { refreshToken, email } = await exchangeCode(this.fetchImpl, app, code, this.redirectUri());
     const before = await this.account(ws);
-    const client = new DriveClient(refreshToken, this.fetchImpl);
+    const client = new DriveClient(app, refreshToken, this.fetchImpl);
     let root = before && before.email === email ? before.rootFolderId : '';
     if (!root) {
       // A different account cannot reach folders made for the previous one, so start a fresh mirror.
@@ -133,8 +156,13 @@ export class DriveService implements OnModuleInit, OnModuleDestroy {
     ]);
     const has = new Set(links.filter((l) => !l.deletedAt).map((l) => `${l.entityType}:${l.entityId}`));
     const folderKeys = [...spaces.map((x) => `space:${x.id}`), ...folders.map((x) => `folder:${x.id}`), ...lists.map((x) => `list:${x.id}`)];
+    const app = await this.app(ws);
     return {
-      configured: this.configured(),
+      configured: !!app,
+      canStoreSettings: hasSecretKey(),
+      clientId: app?.clientId ?? null,
+      redirectUri: this.redirectUri(),
+      origin: config().appUrl,
       connected: !!a,
       email: a?.email ?? null,
       rootUrl: a ? `https://drive.google.com/drive/folders/${a.rootFolderId}` : null,
@@ -202,7 +230,7 @@ export class DriveService implements OnModuleInit, OnModuleDestroy {
   private async reconcile(ws: string) {
     const acct = await this.account(ws);
     if (!acct) return;
-    const drive = this.client(acct);
+    const drive = await this.client(acct);
     const [spaces, folders, lists, files, links] = await Promise.all([
       this.db.select().from(schema.spaces).where(eq(schema.spaces.workspaceId, ws)),
       this.db.select().from(schema.folders).where(eq(schema.folders.workspaceId, ws)),
@@ -302,6 +330,6 @@ export class DriveService implements OnModuleInit, OnModuleDestroy {
     const a = await this.account(ws);
     const [l] = await this.db.select().from(schema.driveLinks).where(and(eq(schema.driveLinks.workspaceId, ws), eq(schema.driveLinks.entityType, 'file'), eq(schema.driveLinks.entityId, attachmentId)));
     if (!a || !l) return null;
-    return this.client(a).download(l.driveId);
+    return (await this.client(a)).download(l.driveId);
   }
 }

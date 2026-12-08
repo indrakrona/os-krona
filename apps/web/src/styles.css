@@ -731,3 +731,9 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .importer__opts { display: flex; flex-wrap: wrap; gap: 20px; margin-bottom: 12px; }
 .importer__log { background: var(--ink); color: #E3E3E3; font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 14px 16px; max-height: 300px; overflow: auto; white-space: pre-wrap; margin: 0; }
 .drive__card > .btn { align-self: flex-start; }
+.drive { display: flex; flex-direction: column; gap: 16px; }
+.drive > * { margin-top: 0; margin-bottom: 0; }
+.copyrow { display: grid; grid-template-columns: 200px minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: 13px; color: var(--text-2); }
+.copyrow code { background: var(--bg-2); border: 1px solid var(--line); padding: 7px 9px; font-size: 12.5px; overflow-wrap: anywhere; }
+.drive__card .auth__link { align-self: flex-start; }
+@media (max-width: 720px) { .copyrow { grid-template-columns: minmax(0, 1fr) auto; } .copyrow span { grid-column: 1 / -1; } }

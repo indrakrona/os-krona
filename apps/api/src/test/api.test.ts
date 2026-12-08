@@ -466,6 +466,13 @@ test('Google Drive mirrors spaces, folders, lists and files, and keeps deleted t
   drive.delayMs = 0;
   const ws = (await owner.get('/api/bootstrap')).body.workspace.id;
   assert.equal((await member.post('/api/drive/connect')).status, 403, 'only owners connect');
+  assert.equal((await owner.put('/api/drive/app', { clientId: 'nope', clientSecret: 'x' })).status, 400);
+  assert.equal((await member.put('/api/drive/app', { clientId: 'cid.apps.googleusercontent.com', clientSecret: 'secret-secret' })).status, 403);
+  assert.equal((await owner.put('/api/drive/app', { clientId: 'cid.apps.googleusercontent.com', clientSecret: 'secret-secret' })).status, 200);
+  const pre = (await owner.get('/api/drive/status')).body;
+  assert.equal(pre.clientId, 'cid.apps.googleusercontent.com');
+  assert.match(pre.redirectUri, /\/api\/drive\/callback$/);
+  assert.ok(!JSON.stringify(pre).includes('secret-secret'), 'the secret is never sent back');
   const c = await owner.post('/api/drive/connect');
   assert.match(c.body.url, /client_id=cid\.apps/);
   assert.match(c.body.url, /drive\.file/);

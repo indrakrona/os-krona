@@ -273,3 +273,13 @@ export const driveLinks = pgTable(
   },
   (t) => ({ entity: uniqueIndex('drive_links_entity').on(t.workspaceId, t.entityType, t.entityId) }),
 );
+
+/** The Google Cloud OAuth client K-OS signs in with, entered by an owner on the Google Drive page. */
+export const googleApps = pgTable('google_apps', {
+  workspaceId: text('workspace_id').primaryKey(),
+  clientId: text('client_id').notNull(),
+  /** Encrypted with SECRET_KEY. */
+  clientSecret: text('client_secret').notNull(),
+  updatedBy: text('updated_by').notNull(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});

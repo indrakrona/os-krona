@@ -22,14 +22,18 @@ export class DriveError extends Error {
   }
 }
 
-export const googleConfig = () => ({
-  clientId: process.env.GOOGLE_CLIENT_ID ?? '',
-  clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? '',
-});
+export interface GoogleApp {
+  clientId: string;
+  clientSecret: string;
+}
 
-export function authUrl(redirectUri: string, state: string) {
+/** Fallback when no owner has entered a Google client on the Drive page. */
+export const envGoogleApp = (): GoogleApp | null =>
+  process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET ? { clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET } : null;
+
+export function authUrl(app: GoogleApp, redirectUri: string, state: string) {
   const q = new URLSearchParams({
-    client_id: googleConfig().clientId,
+    client_id: app.clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
     scope: `${DRIVE_SCOPE} openid email`,
@@ -42,8 +46,8 @@ export function authUrl(redirectUri: string, state: string) {
 }
 
 /** Trade the code from Google's consent screen for a refresh token and the account's email. */
-export async function exchangeCode(fetchImpl: FetchLike, code: string, redirectUri: string) {
-  const { clientId, clientSecret } = googleConfig();
+export async function exchangeCode(fetchImpl: FetchLike, app: GoogleApp, code: string, redirectUri: string) {
+  const { clientId, clientSecret } = app;
   const res = await fetchImpl(TOKEN, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -66,13 +70,14 @@ export class DriveClient {
   private expires = 0;
 
   constructor(
+    private app: GoogleApp,
     private refreshToken: string,
     private fetchImpl: FetchLike = fetch,
   ) {}
 
   private async token() {
     if (this.access && Date.now() < this.expires - 60_000) return this.access;
-    const { clientId, clientSecret } = googleConfig();
+    const { clientId, clientSecret } = this.app;
     const res = await this.fetchImpl(TOKEN, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },

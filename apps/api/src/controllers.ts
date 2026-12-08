@@ -318,6 +318,11 @@ export class DriveController {
     }
   }
 
+  @Put('app')
+  setApp(@Me() me: MemberRow, @Body() b: B) {
+    return this.d.setApp(me, b);
+  }
+
   @Post('disconnect')
   @HttpCode(200)
   disconnect(@Me() me: MemberRow) {
