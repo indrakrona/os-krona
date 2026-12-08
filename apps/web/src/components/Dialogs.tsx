@@ -399,10 +399,11 @@ function ShareDialog({ kind, id, onClose }: { kind: Kind; id: string; onClose: (
   const s = useStore();
   const loc = kind === 'space' ? s.spaces.find((x) => x.id === id) : kind === 'folder' ? s.folders.find((x) => x.id === id) : s.lists.find((x) => x.id === id);
   const [priv, setPriv] = useState(!!loc?.isPrivate);
-  const [rows, setRows] = useState(s.grants.filter((g) => g.locationType === kind && g.locationId === id).map((g) => ({ memberId: g.memberId, level: g.level })));
+  const [rows, setRows] = useState(s.grants.filter((g) => g.locationType === kind && g.locationId === id).map((g) => ({ memberId: g.memberId, principal: g.principal ?? 'member', level: g.level })));
   const [pick, setPick] = useState('');
   const [busy, setBusy] = useState(false);
-  const candidates = s.members.filter((m) => m.role !== 'owner' && m.role !== 'admin' && !rows.some((r) => r.memberId === m.id));
+  const candidates = s.members.filter((m) => m.role !== 'owner' && m.role !== 'admin' && m.status !== 'removed' && !rows.some((r) => r.principal === 'member' && r.memberId === m.id));
+  const teamCandidates = s.teams.filter((t) => !rows.some((r) => r.principal === 'team' && r.memberId === t.id));
   const save = async () => {
     setBusy(true);
     try {
@@ -434,28 +435,30 @@ function ShareDialog({ kind, id, onClose }: { kind: Kind; id: string; onClose: (
         <Lock className="ic" /> Private: only people listed below, plus owners and admins
       </label>
       <div className="fl">
-        <span>People with explicit access</span>
+        <span>People and teams with explicit access</span>
         {rows.length === 0 && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{priv ? 'No one yet besides owners and admins.' : 'No one has explicit access. Members already see this; add guests to share it with clients.'}</p>}
         {rows.map((r, i) => {
-          const m = s.members.find((x) => x.id === r.memberId);
+          const m = r.principal === 'member' ? s.members.find((x) => x.id === r.memberId) : undefined;
+          const t = r.principal === 'team' ? s.teams.find((x) => x.id === r.memberId) : undefined;
           return (
-            <div key={r.memberId} className="share-row">
-              <Avatar m={m} size="sm" />
-              <span className="share-row__name">{m?.name}{m?.role === 'guest' ? <span className="muted"> · guest</span> : null}</span>
-              <select value={r.level} onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, level: e.target.value as Level } : y)))} aria-label={`Access for ${m?.name}`}>
+            <div key={r.principal + r.memberId} className="share-row">
+              {t ? <span className="team-sq" style={{ background: t.color }} /> : <Avatar m={m} size="sm" />}
+              <span className="share-row__name">{t ? <>{t.name}<span className="muted"> · team of {t.memberIds.length}</span></> : <>{m?.name}{m?.role === 'guest' ? <span className="muted"> · guest</span> : null}</>}</span>
+              <select value={r.level} onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, level: e.target.value as Level } : y)))} aria-label={`Access for ${t?.name ?? m?.name}`}>
                 {(Object.keys(LEVEL_LABEL) as Level[]).map((l) => <option key={l} value={l}>{LEVEL_LABEL[l]}</option>)}
               </select>
               <button type="button" className="btn btn--quiet" onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>Remove</button>
             </div>
           );
         })}
-        {candidates.length > 0 && (
+        {candidates.length + teamCandidates.length > 0 && (
           <div className="share-row">
-            <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Add a person" style={{ flex: 1 }}>
-              <option value="">Add a person…</option>
-              {candidates.map((m) => <option key={m.id} value={m.id}>{m.name}{m.role === 'guest' ? ' (guest)' : ''}</option>)}
+            <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Add a person or team" style={{ flex: 1 }}>
+              <option value="">Add a person or team…</option>
+              {teamCandidates.length > 0 && <optgroup label="Teams">{teamCandidates.map((t) => <option key={t.id} value={`team:${t.id}`}>{t.name} ({t.memberIds.length})</option>)}</optgroup>}
+              <optgroup label="People">{candidates.map((m) => <option key={m.id} value={`member:${m.id}`}>{m.name}{m.role === 'guest' ? ' (guest)' : ''}</option>)}</optgroup>
             </select>
-            <button type="button" className="btn btn--ghost" disabled={!pick} onClick={() => { setRows((x) => [...x, { memberId: pick, level: 'comment' }]); setPick(''); }}>Add</button>
+            <button type="button" className="btn btn--ghost" disabled={!pick} onClick={() => { const [principal, memberId] = pick.split(':') as ['member' | 'team', string]; setRows((x) => [...x, { memberId, principal, level: 'comment' }]); setPick(''); }}>Add</button>
           </div>
         )}
       </div>

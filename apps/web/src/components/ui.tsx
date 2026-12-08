@@ -173,7 +173,7 @@ export function PriorityMenu({ current, onPick }: { current: Priority; onPick: (
 
 export function AssigneeMenu({ members, selected, onToggle }: { members: Member[]; selected: string[]; onToggle: (id: string) => void }) {
   const [q, setQ] = useState('');
-  const shown = members.filter((m) => m.name.toLowerCase().includes(q.toLowerCase()));
+  const shown = members.filter((m) => (m.status !== 'removed' || selected.includes(m.id)) && m.name.toLowerCase().includes(q.toLowerCase()));
   return (
     <>
       <SearchBox value={q} onChange={setQ} placeholder="Search people" />

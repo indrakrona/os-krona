@@ -1,12 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { schema, type DB } from '../db';
-import { DB_TOKEN, type FolderRow, type ListRow, type MemberRow, type SpaceRow, type TaskRow } from './base';
+import { DB_TOKEN, config, type FolderRow, type ListRow, type MemberRow, type SpaceRow, type TaskRow } from './base';
 import { AccessService, type Ctx } from './access.service';
 import type { Task } from '../domain/types';
 import type { Level } from '../domain/logic';
 
-export const toMember = (m: MemberRow) => ({ id: m.id, name: m.name, initials: m.initials, color: m.color, role: m.role, email: m.email, status: m.status });
+export const toMember = (m: MemberRow) => ({ id: m.id, name: m.name, initials: m.initials, color: m.color, role: m.role, email: m.email, status: m.status, title: m.title, invitedAt: m.invitedAt, lastActiveAt: m.lastActiveAt });
 export const toSpace = (s: SpaceRow) => ({ id: s.id, name: s.name, color: s.color, statuses: s.statuses, isPrivate: s.isPrivate, position: s.position });
 export const toFolder = (f: FolderRow) => ({ id: f.id, spaceId: f.spaceId, name: f.name, statuses: f.statuses ?? undefined, isPrivate: f.isPrivate, position: f.position });
 export const toList = (l: ListRow) => ({ id: l.id, spaceId: l.spaceId, folderId: l.folderId, name: l.name, statuses: l.statuses ?? undefined, fields: l.fields, isPrivate: l.isPrivate, position: l.position });
@@ -90,17 +90,20 @@ export class DataService {
     const levels = this.levels(ctx);
     const admin = me.role === 'owner' || me.role === 'admin';
     const allGrants = await this.db.select().from(schema.grants).where(eq(schema.grants.workspaceId, ws));
+    const teamRows = await this.db.select().from(schema.teams).where(eq(schema.teams.workspaceId, ws)).orderBy(asc(schema.teams.name));
+    const teamLinks = teamRows.length ? await this.db.select().from(schema.teamMembers).where(inArray(schema.teamMembers.teamId, teamRows.map((t) => t.id))) : [];
     return {
       me: { ...toMember(me), notifyEmail: me.notifyEmail, notifyDigest: me.notifyDigest },
-      workspace: { id: workspace.id, name: workspace.name },
-      members: memberRows.filter((m) => m.status !== 'removed').map(toMember),
+      workspace: { id: workspace.id, name: workspace.name, mail: !!config().smtpUrl },
+      members: memberRows.filter((m) => !m.mergedInto).map(toMember),
+      teams: teamRows.map((t) => ({ id: t.id, name: t.name, color: t.color, memberIds: teamLinks.filter((l) => l.teamId === t.id).map((l) => l.memberId) })),
       spaces: ctx.spaces.filter((s) => this.access.visible(ctx, 'space', s.id)).map(toSpace),
       folders: ctx.folders.filter((f) => this.access.visible(ctx, 'folder', f.id)).map(toFolder),
       lists: visibleLists.map(toList),
       tasks: await this.tasksWithDetail(taskRows),
       notices: noticeRows.filter((n) => taskRows.some((t) => t.id === n.taskId)).map((n) => ({ id: n.id, taskId: n.taskId, actorId: n.actorId, text: n.text, at: n.at, read: n.read })),
       levels,
-      grants: allGrants.filter((g) => admin || levels[g.locationId] === 'full').map((g) => ({ locationType: g.locationType, locationId: g.locationId, memberId: g.memberId, level: g.level })),
+      grants: allGrants.filter((g) => admin || levels[g.locationId] === 'full').map((g) => ({ locationType: g.locationType, locationId: g.locationId, memberId: g.memberId, principal: g.principal, level: g.level })),
       nextKey: workspace.nextKey,
     };
   }

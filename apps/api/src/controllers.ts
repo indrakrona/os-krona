@@ -1,7 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Me, Public, bad, fail, str, type MemberRow } from './core/base';
-import { AuthService } from './core/auth.service';
+import { AuthService, COOKIE, tokenHash } from './core/auth.service';
+import { PeopleService } from './core/people.service';
 import { DataService, toMember } from './core/data.service';
 import { WorkspaceService } from './core/workspace.service';
 import { StructureService } from './core/structure.service';
@@ -19,7 +20,30 @@ export class AuthController {
   constructor(
     private auth: AuthService,
     private ws: WorkspaceService,
+    private people: PeopleService,
   ) {}
+
+  @Public()
+  @Post('auth/forgot')
+  @HttpCode(200)
+  forgot(@Body() b: B) {
+    return this.people.forgot(b.email);
+  }
+
+  @Public()
+  @Get('reset/:token')
+  async resetInfo(@Param('token') token: string) {
+    const { m } = await this.people.findReset(token);
+    return { email: m.email, name: m.name };
+  }
+
+  @Public()
+  @Post('reset/:token')
+  async reset(@Param('token') token: string, @Body() b: B, @Res({ passthrough: true }) res: Response) {
+    const id = await this.people.resetPassword(token, b);
+    await this.auth.startSession(res, id);
+    return { ok: true };
+  }
 
   @Public()
   @Get('health')
@@ -86,6 +110,7 @@ export class WorkspaceController {
     private notify: NotifyService,
     private digest: DigestService,
     private mail: MailService,
+    private people: PeopleService,
   ) {}
 
   @Get('bootstrap')
@@ -103,14 +128,70 @@ export class WorkspaceController {
     return this.ws.invite(me, b);
   }
 
-  @Patch('members/:id')
-  role(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) {
-    return this.ws.setRole(me, id, b.role);
+  @Post('members/bulk')
+  @HttpCode(200)
+  bulk(@Me() me: MemberRow, @Body() b: B) {
+    return this.people.bulk(me, b);
   }
 
+  @Get('members/:id/detail')
+  detail(@Me() me: MemberRow, @Param('id') id: string) {
+    return this.people.detail(me, id);
+  }
+
+  @Patch('members/:id')
+  update(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) {
+    return this.people.update(me, id, b);
+  }
+
+  /** Deactivate: the person can no longer sign in; their tasks and comments keep their name. */
   @Delete('members/:id')
   remove(@Me() me: MemberRow, @Param('id') id: string) {
-    return this.ws.remove(me, id);
+    return this.people.deactivate(me, id);
+  }
+
+  @Post('members/:id/reactivate')
+  reactivate(@Me() me: MemberRow, @Param('id') id: string) {
+    return this.people.reactivate(me, id);
+  }
+
+  @Delete('members/:id/invite')
+  cancelInvite(@Me() me: MemberRow, @Param('id') id: string) {
+    return this.people.cancelInvite(me, id);
+  }
+
+  @Post('members/:id/merge')
+  @HttpCode(200)
+  merge(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) {
+    return this.people.merge(me, id, b.into);
+  }
+
+  @Post('members/:id/reset-link')
+  @HttpCode(200)
+  resetLink(@Me() me: MemberRow, @Param('id') id: string) {
+    return this.people.resetLink(me, id);
+  }
+
+  @Post('members/:id/sign-out')
+  @HttpCode(200)
+  signOut(@Me() me: MemberRow, @Param('id') id: string, @Req() req: Request) {
+    const t = req.cookies?.[COOKIE];
+    return this.people.signOut(me, id, t ? tokenHash(t) : undefined);
+  }
+
+  @Post('teams')
+  createTeam(@Me() me: MemberRow, @Body() b: B) {
+    return this.people.createTeam(me, b);
+  }
+
+  @Patch('teams/:id')
+  updateTeam(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) {
+    return this.people.updateTeam(me, id, b);
+  }
+
+  @Delete('teams/:id')
+  deleteTeam(@Me() me: MemberRow, @Param('id') id: string) {
+    return this.people.deleteTeam(me, id);
   }
 
   @Patch('notices/:id')

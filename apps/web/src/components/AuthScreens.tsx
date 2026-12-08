@@ -39,10 +39,12 @@ function useForm(run: () => Promise<void>) {
 export function LoginScreen({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [forgot, setForgot] = useState(false);
   const f = useForm(async () => {
     await post('/api/auth/login', { email, password });
     onDone();
   });
+  if (forgot) return <ForgotScreen email={email} onBack={() => setForgot(false)} />;
   return (
     <Shell title="Sign in" sub="Use the email your invitation was sent to.">
       <form className="auth__form" onSubmit={f.submit}>
@@ -50,7 +52,66 @@ export function LoginScreen({ onDone }: { onDone: () => void }) {
         <label className="fl"><span>Password</span><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         {f.error && <p className="auth__err" role="alert">{f.error}</p>}
         <button className="btn btn--primary auth__btn" disabled={f.busy || !email || !password}>{f.busy ? 'Signing in…' : 'Sign in'}</button>
-        <p className="auth__note">Forgot your password? Ask a K-OS admin to send you a new invitation.</p>
+        <button type="button" className="auth__link" onClick={() => setForgot(true)}>Forgot your password?</button>
+      </form>
+    </Shell>
+  );
+}
+
+function ForgotScreen({ email: initial, onBack }: { email: string; onBack: () => void }) {
+  const [email, setEmail] = useState(initial);
+  const [sent, setSent] = useState(false);
+  const f = useForm(async () => {
+    await post('/api/auth/forgot', { email });
+    setSent(true);
+  });
+  if (sent)
+    return (
+      <Shell title="Check your email" sub={`If ${email} has a K-OS account, a link to set a new password is on its way. It works for an hour.`}>
+        <p className="auth__note">Nothing after a few minutes? Ask a K-OS admin for a reset link. They can make one from the People page.</p>
+        <button type="button" className="btn btn--ghost auth__btn" onClick={onBack}>Back to sign in</button>
+      </Shell>
+    );
+  return (
+    <Shell title="Reset your password" sub="Enter the email you sign in with. We will send you a link to set a new password.">
+      <form className="auth__form" onSubmit={f.submit}>
+        <label className="fl"><span>Email</span><input type="text" inputMode="email" autoComplete="username" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        {f.error && <p className="auth__err" role="alert">{f.error}</p>}
+        <button className="btn btn--primary auth__btn" disabled={f.busy || !email}>{f.busy ? 'Sending…' : 'Send reset link'}</button>
+        <button type="button" className="auth__link" onClick={onBack}>Back to sign in</button>
+      </form>
+    </Shell>
+  );
+}
+
+export function ResetScreen({ token, onDone }: { token: string; onDone: () => void }) {
+  const [info, setInfo] = useState<{ email: string; name: string } | null>(null);
+  const [gone, setGone] = useState('');
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  useEffect(() => {
+    get<{ email: string; name: string }>(`/api/reset/${encodeURIComponent(token)}`).then(setInfo, (e) => setGone(e.message));
+  }, [token]);
+  const f = useForm(async () => {
+    if (password !== again) throw new Error('The two passwords do not match');
+    await post(`/api/reset/${encodeURIComponent(token)}`, { password });
+    history.replaceState(null, '', '/');
+    onDone();
+  });
+  if (gone)
+    return (
+      <Shell title="Reset link not valid" sub={gone}>
+        <a className="btn btn--ghost" href="/">Go to sign in</a>
+      </Shell>
+    );
+  if (!info) return <Shell title="Opening your reset link" sub="One moment."><></></Shell>;
+  return (
+    <Shell title="Set a new password" sub={`For ${info.email}. Other devices will be signed out.`}>
+      <form className="auth__form" onSubmit={f.submit}>
+        <label className="fl"><span>New password, at least 10 characters</span><input type="password" autoFocus autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <label className="fl"><span>Type it again</span><input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} /></label>
+        {f.error && <p className="auth__err" role="alert">{f.error}</p>}
+        <button className="btn btn--primary auth__btn" disabled={f.busy || password.length < 10 || !again}>{f.busy ? 'Saving…' : 'Save and sign in'}</button>
       </form>
     </Shell>
   );

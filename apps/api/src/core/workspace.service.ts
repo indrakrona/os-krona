@@ -7,6 +7,7 @@ import { AuthService, newToken, tokenHash } from './auth.service';
 import { MailService, emailHtml, escapeHtml } from './mail.service';
 import { RealtimeGateway } from './realtime.gateway';
 import { MEMBER_COLORS, defaultStatuses, initialsOf, uid } from '../domain/logic';
+import { memberEvent, roleName } from './events';
 
 const ROLES = ['owner', 'admin', 'member', 'guest'] as const;
 type Role = (typeof ROLES)[number];
@@ -54,6 +55,7 @@ export class WorkspaceService {
     const name = str(raw.name, 80).trim() || email.split('@')[0];
     let [m] = await this.db.select().from(schema.members).where(and(eq(schema.members.workspaceId, me.workspaceId), eq(schema.members.email, email)));
     if (m && m.status === 'active') throw bad('That person is already in the workspace');
+    if (m?.mergedInto) throw bad('That email belongs to a record that was merged into someone else. Change that person\'s email instead.');
     if (!m) {
       const count = (await this.db.select({ id: schema.members.id }).from(schema.members).where(eq(schema.members.workspaceId, me.workspaceId))).length;
       const id = uid('m-');
@@ -62,6 +64,8 @@ export class WorkspaceService {
     } else {
       await this.db.update(schema.members).set({ role, status: 'invited' }).where(eq(schema.members.id, m.id));
     }
+    await this.db.update(schema.members).set({ invitedAt: new Date().toISOString() }).where(eq(schema.members.id, m.id));
+    await memberEvent(this.db, me.workspaceId, m.id, me.id, `Invited as ${roleName(role)}`);
     const token = newToken();
     await this.db.insert(schema.invitations).values({ tokenHash: tokenHash(token), workspaceId: me.workspaceId, memberId: m.id, invitedBy: me.id, expiresAt: new Date(Date.now() + 14 * 864e5).toISOString() });
     const link = `${config().appUrl}/invite/${token}`;
@@ -83,6 +87,7 @@ export class WorkspaceService {
     const name = str(raw.name, 80).trim() || found.m.name;
     await this.db.update(schema.members).set({ name, initials: initialsOf(name), status: 'active', passwordHash: await this.auth.hashPassword(password) }).where(eq(schema.members.id, found.m.id));
     await this.db.update(schema.invitations).set({ acceptedAt: new Date().toISOString() }).where(eq(schema.invitations.tokenHash, tokenHash(token)));
+    await memberEvent(this.db, found.m.workspaceId, found.m.id, found.m.id, 'Joined');
     this.rt.emitStructure(found.m.workspaceId);
     return found.m.id;
   }
@@ -95,6 +100,7 @@ export class WorkspaceService {
     if ((role === 'owner' || m.role === 'owner') && me.role !== 'owner') throw forbidden('Only owners can change owners');
     if (m.role === 'owner' && role !== 'owner') await this.keepAnOwner(me.workspaceId, id);
     await this.db.update(schema.members).set({ role: role as Role }).where(eq(schema.members.id, id));
+    if (role !== m.role) await memberEvent(this.db, me.workspaceId, id, me.id, `Role changed from ${roleName(m.role)} to ${roleName(role as string)}`);
     this.rt.emitStructure(me.workspaceId);
     return { ok: true };
   }
@@ -127,15 +133,17 @@ export class WorkspaceService {
       const name = str(raw.name, 80).trim();
       if (name) Object.assign(set, { name, initials: initialsOf(name) });
     }
+    if ('title' in raw) set.title = str(raw.title, 80).trim();
     if ('notifyEmail' in raw) set.notifyEmail = !!raw.notifyEmail;
     if ('notifyDigest' in raw) set.notifyDigest = !!raw.notifyDigest;
     if ('password' in raw) {
       const ok = await this.auth.login(me.email, str(raw.currentPassword, 200)).catch(() => null);
       if (!ok) throw bad('Your current password is not right');
       set.passwordHash = await this.auth.hashPassword(this.auth.checkPasswordRules(raw.password));
+      await memberEvent(this.db, me.workspaceId, me.id, me.id, 'Changed their password');
     }
     await this.db.update(schema.members).set(set).where(eq(schema.members.id, me.id));
-    if (set.name) this.rt.emitStructure(me.workspaceId);
+    if (set.name || 'title' in set) this.rt.emitStructure(me.workspaceId);
     return { ok: true };
   }
 }

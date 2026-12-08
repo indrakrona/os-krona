@@ -19,6 +19,18 @@ export interface Member {
   role: Role;
   email?: string;
   status?: 'active' | 'invited' | 'removed';
+  title?: string;
+  /** When the last invitation went out; null if never invited (people added by an import). */
+  invitedAt?: string | null;
+  lastActiveAt?: string | null;
+}
+
+/** A named group of people (ClickUp calls these Teams). Share a space, folder or list with a team at once. */
+export interface Team {
+  id: string;
+  name: string;
+  color: string;
+  memberIds: string[];
 }
 
 export interface Space {
@@ -144,6 +156,8 @@ export type Level = 'view' | 'comment' | 'edit' | 'full';
 export interface Grant {
   locationType: 'space' | 'folder' | 'list';
   locationId: string;
+  /** A person's id, or a team's id when principal is 'team'. */
   memberId: string;
+  principal?: 'member' | 'team';
   level: Level;
 }

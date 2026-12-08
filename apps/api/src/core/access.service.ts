@@ -1,14 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { DB_TOKEN, forbidden, type FolderRow, type GrantRow, type ListRow, type MemberRow, type SpaceRow } from './base';
 import { schema, type DB } from '../db';
-import { atLeast, type Level } from '../domain/logic';
+import { LEVELS, atLeast, type Level } from '../domain/logic';
 
 export interface Ctx {
   me: MemberRow;
   spaces: SpaceRow[];
   folders: FolderRow[];
   lists: ListRow[];
+  /** Grants for this person and for every team they are in. */
   grants: GrantRow[];
 }
 
@@ -18,7 +19,8 @@ export type LocType = 'space' | 'folder' | 'list';
  * The one permission check. Every read and write goes through level().
  *
  * Walk from the space down to the location. Members start with full access, guests with none.
- * At each step a grant for this person sets the level; a private step without a grant removes access.
+ * At each step a grant for this person sets the level. Without one, the highest grant to one of their
+ * teams sets it. A private step with neither removes access.
  * Owners and admins always have full access.
  */
 @Injectable()
@@ -27,13 +29,16 @@ export class AccessService {
 
   async load(me: MemberRow): Promise<Ctx> {
     const ws = me.workspaceId;
+    const myTeams = (await this.db.select({ id: schema.teamMembers.teamId }).from(schema.teamMembers).where(eq(schema.teamMembers.memberId, me.id))).map((t) => t.id);
     const [spaces, folders, lists, grants] = await Promise.all([
       this.db.select().from(schema.spaces).where(eq(schema.spaces.workspaceId, ws)),
       this.db.select().from(schema.folders).where(eq(schema.folders.workspaceId, ws)),
       this.db.select().from(schema.lists).where(eq(schema.lists.workspaceId, ws)),
-      this.db.select().from(schema.grants).where(and(eq(schema.grants.workspaceId, ws), eq(schema.grants.memberId, me.id))),
+      this.db.select().from(schema.grants).where(and(eq(schema.grants.workspaceId, ws), inArray(schema.grants.memberId, [me.id, ...myTeams]))),
     ]);
-    return { me, spaces, folders, lists, grants };
+    const teamSet = new Set(myTeams);
+    const mine = grants.filter((g) => (g.principal === 'team' ? teamSet.has(g.memberId) : g.memberId === me.id));
+    return { me, spaces, folders, lists, grants: mine };
   }
 
   chain(ctx: Ctx, type: LocType, id: string): { type: LocType; id: string; isPrivate: boolean }[] | null {
@@ -59,8 +64,11 @@ export class AccessService {
     if (ctx.me.role === 'owner' || ctx.me.role === 'admin') return 'full';
     let level: Level | null = ctx.me.role === 'guest' ? null : 'full';
     for (const step of chain) {
-      const g = ctx.grants.find((x) => x.locationType === step.type && x.locationId === step.id);
-      if (g) level = g.level;
+      const here = ctx.grants.filter((x) => x.locationType === step.type && x.locationId === step.id);
+      const own = here.find((x) => x.principal !== 'team');
+      const viaTeam = here.filter((x) => x.principal === 'team').map((x) => x.level).sort((a, b) => LEVELS.indexOf(b) - LEVELS.indexOf(a))[0];
+      if (own) level = own.level;
+      else if (viaTeam) level = viaTeam;
       else if (step.isPrivate) level = null;
     }
     return level;

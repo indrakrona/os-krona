@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useStore, type Bootstrap } from './store';
 import { SERVER, get } from './lib/api';
 import { connectRealtime } from './lib/realtime';
-import { LoginScreen, SetupScreen, InviteScreen } from './components/AuthScreens';
+import { LoginScreen, SetupScreen, InviteScreen, ResetScreen } from './components/AuthScreens';
 import { PeopleView } from './components/PeopleView';
 import { ImportView } from './components/ImportView';
 import type { Route } from './types';
@@ -38,19 +38,21 @@ function exists(r: Route) {
   return true;
 }
 
-type Gate = 'loading' | 'setup' | 'login' | 'invite' | 'ready' | 'offline';
+type Gate = 'loading' | 'setup' | 'login' | 'invite' | 'reset' | 'ready' | 'offline';
 
 /** Server mode: decide between first-run setup, an invitation, sign-in, or the app. */
 export function Root() {
   const [gate, setGate] = useState<Gate>(SERVER ? 'loading' : 'ready');
   const [needsCode, setNeedsCode] = useState(false);
   const invite = location.pathname.match(/^\/invite\/([A-Za-z0-9_-]+)/)?.[1];
+  const reset = location.pathname.match(/^\/reset\/([A-Za-z0-9_-]+)/)?.[1];
 
   const boot = async () => {
     try {
       const st = await get<{ needsSetup: boolean; setupCodeRequired?: boolean; member: unknown }>('/api/auth/state');
       setNeedsCode(!!st.setupCodeRequired);
       if (st.needsSetup) return setGate('setup');
+      if (reset) return setGate('reset');
       if (!st.member) return setGate(invite ? 'invite' : 'login');
       if (invite) history.replaceState(null, '', '/');
       useStore.getState().loadBootstrap(await get<Bootstrap>('/api/bootstrap'));
@@ -80,6 +82,7 @@ export function Root() {
     );
   if (gate === 'setup') return <SetupScreen onDone={boot} needsCode={needsCode} />;
   if (gate === 'invite') return <InviteScreen token={invite!} onDone={boot} />;
+  if (gate === 'reset') return <ResetScreen token={reset!} onDone={() => { history.replaceState(null, '', '/'); location.reload(); }} />;
   if (gate === 'login') return <LoginScreen onDone={boot} />;
   return <App />;
 }

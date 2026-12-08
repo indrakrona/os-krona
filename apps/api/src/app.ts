@@ -17,6 +17,7 @@ import { NotifyService } from './core/notify.service';
 import { TasksService } from './core/tasks.service';
 import { StructureService } from './core/structure.service';
 import { WorkspaceService } from './core/workspace.service';
+import { PeopleService } from './core/people.service';
 import { DigestService } from './core/digest.service';
 import { ImportService } from './importer/import.service';
 import { AuthController, ImportController, StructureController, TasksController, WorkspaceController } from './controllers';
@@ -39,6 +40,7 @@ class AppModule {
         TasksService,
         StructureService,
         WorkspaceService,
+        PeopleService,
         DigestService,
         ImportService,
       ],

@@ -398,7 +398,7 @@ function Composer({ t }: { t: Task }) {
   const [mention, setMention] = useState<{ q: string; start: number } | null>(null);
   const [hi, setHi] = useState(0);
   const ref = useRef<HTMLTextAreaElement>(null);
-  const matches = mention ? s.members.filter((m) => m.name.toLowerCase().startsWith(mention.q.toLowerCase())).slice(0, 6) : [];
+  const matches = mention ? s.members.filter((m) => m.status !== 'removed' && m.name.toLowerCase().startsWith(mention.q.toLowerCase())).slice(0, 6) : [];
 
   const onChange = (val: string, caret: number) => {
     setV(val);

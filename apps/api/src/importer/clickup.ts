@@ -118,12 +118,13 @@ export class ClickUpImporter {
 
   private async members(team: { members: { user: CuUser; role?: number }[] }) {
     const existing = await this.db.select().from(schema.members).where(eq(schema.members.workspaceId, this.workspaceId));
-    for (const m of existing) this.memberByEmail.set(m.email.toLowerCase(), m.id);
+    for (const m of existing) this.memberByEmail.set(m.email.toLowerCase(), m.mergedInto ?? m.id);
+    const byExternal = new Map(existing.filter((m) => m.externalId).map((m) => [m.externalId!, m.id]));
     let n = existing.length;
     for (const { user } of team.members) {
       if (!user?.email) continue;
       const email = user.email.toLowerCase();
-      let id = this.memberByEmail.get(email);
+      let id = byExternal.get(ext(user.id)) ?? this.memberByEmail.get(email);
       if (!id) {
         id = uid('m-');
         const role = user.role === 4 ? 'guest' : user.role === 1 || user.role === 2 ? 'admin' : 'member';

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
-import type { Filters, Folder, GroupBy, List, Member, Notice, Route, Space, Status, Task, ViewKind, FieldDef, Level, Grant } from './types';
+import type { Filters, Folder, GroupBy, List, Member, Notice, Route, Space, Status, Task, ViewKind, FieldDef, Level, Grant, Team } from './types';
 import { buildSeed, defaultStatuses, ME } from './data/seed';
 import { dueLabel, uid } from './lib/util';
 import type { SortBy } from './lib/view';
@@ -45,8 +45,9 @@ export interface Profile {
 
 export interface Bootstrap {
   me: Member & Profile;
-  workspace: { id: string; name: string };
+  workspace: { id: string; name: string; mail?: boolean };
   members: Member[];
+  teams: Team[];
   spaces: Space[];
   folders: Folder[];
   lists: List[];
@@ -71,6 +72,9 @@ interface Data {
   /** Access level per space, folder and list (server mode). Demo mode: everything is full. */
   levels: Record<string, Level | null>;
   grants: Grant[];
+  teams: Team[];
+  /** Whether the server can send email (SMTP set up). When not, invitation and reset links are shown to copy. */
+  mailOn: boolean;
 }
 
 interface UI {
@@ -197,8 +201,8 @@ const initialUI = (): UI => ({
 
 const initialData = (): Data =>
   SERVER
-    ? { members: [], spaces: [], folders: [], lists: [], tasks: [], notices: [], nextKey: 1, meId: '', workspaceName: '', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [] }
-    : { ...buildSeed(), meId: ME, workspaceName: 'Krona', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [] };
+    ? { members: [], spaces: [], folders: [], lists: [], tasks: [], notices: [], nextKey: 1, meId: '', workspaceName: '', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [], teams: [], mailOn: false }
+    : { ...buildSeed(), meId: ME, workspaceName: 'Krona', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [], teams: [], mailOn: false };
 
 /* ---------------------------------------------------------------- server sync */
 
@@ -481,7 +485,7 @@ export const useStore = create<Store>()(
       addComment: (taskId, body) => {
         set((s) => {
           const now = new Date().toISOString();
-          const mentioned = s.members.filter((m) => body.includes('@' + m.name.split(' ')[0])).map((m) => m.id);
+          const mentioned = s.members.filter((m) => m.status !== 'removed' && body.includes('@' + m.name.split(' ')[0])).map((m) => m.id);
           return {
             tasks: s.tasks.map((t) =>
               t.id === taskId
@@ -525,6 +529,8 @@ export const useStore = create<Store>()(
             profile: { notifyEmail: b.me.notifyEmail, notifyDigest: b.me.notifyDigest },
             levels: b.levels,
             grants: b.grants,
+            teams: b.teams ?? [],
+            mailOn: !!b.workspace.mail,
             route: exists(s.route) ? s.route : { kind: 'home' },
             openTaskId: s.openTaskId && (b.tasks.some((t) => t.id === s.openTaskId) || drafts.has(s.openTaskId)) ? s.openTaskId : null,
             favorites: s.favorites.filter((f) => b.lists.some((l) => l.id === f)),

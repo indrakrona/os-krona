@@ -304,3 +304,119 @@ test('roles: owners stay, removed people lose access at once', async () => {
   assert.equal((await guest.get('/api/bootstrap')).status, 401);
   assert.equal((await guest.post('/api/auth/login', { email: 'amelia@client.com', password: PW })).status, 401);
 });
+
+const memberByEmail = async (email: string) => (await owner.get('/api/bootstrap')).body.members.find((m: { email: string }) => m.email === email);
+
+test('people: edit, history, bulk invitations, withdraw and reactivate', async () => {
+  const dimas = await memberByEmail('dimas@krona.co.id');
+  assert.equal(dimas.invitedAt, null, 'imported people are not invited yet');
+  assert.equal((await owner.patch(`/api/members/${dimas.id}`, { name: 'Dimas Pratama', title: 'Designer' })).status, 200);
+  assert.equal((await owner.patch(`/api/members/${dimas.id}`, { email: 'sekar@krona.co.id' })).status, 400, 'emails stay unique');
+  let d = (await owner.get(`/api/members/${dimas.id}/detail`)).body;
+  assert.ok(d.events.some((e: { text: string }) => e.text === 'Job title set to Designer'));
+
+  const inv = await owner.post('/api/members/bulk', { action: 'invite', ids: [dimas.id, ids.member] });
+  assert.equal(inv.status, 200);
+  assert.equal(inv.body.links.length, 1);
+  assert.equal(inv.body.failed[0].message, 'Already joined');
+  assert.ok((await memberByEmail('dimas@krona.co.id')).invitedAt);
+  const token = inv.body.links[0].link.split('/invite/')[1];
+  assert.equal((await owner.del(`/api/members/${dimas.id}/invite`)).status, 200);
+  assert.equal((await new Client().get(`/api/invites/${token}`)).status, 410, 'a withdrawn invitation stops working');
+  assert.equal((await memberByEmail('dimas@krona.co.id')).invitedAt, null);
+
+  const deact = await owner.post('/api/members/bulk', { action: 'deactivate', ids: [dimas.id] });
+  assert.deepEqual(deact.body.done, [dimas.id]);
+  assert.equal((await memberByEmail('dimas@krona.co.id')).status, 'removed', 'deactivated people stay, for their history');
+
+  const back = await owner.post(`/api/members/${ids.guest}/reactivate`);
+  assert.equal(back.status, 201);
+  assert.equal((await guest.post(`/api/invites/${back.body.link.split('/invite/')[1]}/accept`, { password: PW })).status, 201);
+  assert.equal((await guest.get('/api/bootstrap')).body.me.role, 'guest');
+  assert.equal((await guest.post('/api/members/bulk', { action: 'deactivate', ids: [ids.member] })).status, 403);
+  d = (await owner.get(`/api/members/${ids.guest}/detail`)).body;
+  assert.deepEqual(d.events.slice(0, 3).map((e: { text: string }) => e.text), ['Joined', 'Reactivated', 'Invited as Guest']);
+});
+
+test('merge moves assignments, comments and access to the person who stays', async () => {
+  const dupClient = new Client();
+  const inv = await owner.post('/api/members/invite', { email: 'sekar.ayu@gmail.com', name: 'Sekar (ClickUp)', role: 'member' });
+  await dupClient.post(`/api/invites/${inv.body.link.split('/invite/')[1]}/accept`, { password: PW });
+  const dup = inv.body.memberId;
+  const t = await owner.post('/api/tasks', { listId: ids.todo, name: 'Brief for Hanwa', assignees: [dup, ids.member] });
+  await owner.patch(`/api/tasks/${t.body.id}`, { watchers: [dup] });
+  assert.equal((await dupClient.post(`/api/tasks/${t.body.id}/comments`, { body: 'On it' })).status, 201);
+  await owner.put(`/api/grants/list/${ids.todo}`, { grants: [{ memberId: dup, level: 'edit' }, { memberId: ids.member, level: 'view' }] });
+
+  const ob = (await owner.get('/api/bootstrap')).body;
+  assert.equal((await owner.post(`/api/members/${ob.me.id}/merge`, { into: ids.member })).status, 400, 'you cannot merge yourself away');
+  assert.equal((await owner.post(`/api/members/${dup}/merge`, { into: dup })).status, 400);
+  const r = await owner.post(`/api/members/${dup}/merge`, { into: ids.member });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.comments, 1);
+
+  const b = (await owner.get('/api/bootstrap')).body;
+  const task = b.tasks.find((x: { id: string }) => x.id === t.body.id);
+  assert.deepEqual(task.assignees, [ids.member]);
+  assert.ok(task.watchers.includes(ids.member) && !task.watchers.includes(dup));
+  assert.equal(task.comments[0].authorId, ids.member);
+  assert.ok(!b.members.some((m: { id: string }) => m.id === dup), 'the merged record is gone from the list');
+  assert.deepEqual(b.grants.filter((g: { locationId: string }) => g.locationId === ids.todo).map((g: { memberId: string; level: string }) => `${g.memberId}:${g.level}`), [`${ids.member}:edit`], 'the higher access wins');
+  assert.equal((await dupClient.get('/api/bootstrap')).status, 401);
+  const d = (await owner.get(`/api/members/${ids.member}/detail`)).body;
+  assert.equal(d.mergedFrom[0].email, 'sekar.ayu@gmail.com');
+  assert.equal((await owner.post('/api/members/invite', { email: 'sekar.ayu@gmail.com' })).status, 400, 'a merged email cannot be invited again');
+});
+
+test('passwords: forgot-password link, admin reset link, signing out', async () => {
+  const sent = mail.sent.length;
+  assert.equal((await new Client().post('/api/auth/forgot', { email: 'nobody@krona.co.id' })).status, 200);
+  assert.equal(mail.sent.length, sent, 'no email for unknown addresses, same answer');
+  assert.equal((await new Client().post('/api/auth/forgot', { email: 'sekar@krona.co.id' })).status, 200);
+  const link = lastMailTo('sekar@krona.co.id')!.text.match(/\/reset\/([\w-]+)/)![1];
+  assert.equal((await new Client().get(`/api/reset/${link}`)).body.email, 'sekar@krona.co.id');
+  const fresh = new Client();
+  assert.equal((await fresh.post(`/api/reset/${link}`, { password: 'short' })).status, 400);
+  assert.equal((await fresh.post(`/api/reset/${link}`, { password: 'a brand new password' })).status, 201);
+  assert.equal((await fresh.get('/api/bootstrap')).status, 200, 'signed in after the reset');
+  assert.equal((await member.get('/api/bootstrap')).status, 401, 'other devices are signed out');
+  assert.equal((await new Client().post(`/api/reset/${link}`, { password: 'another new password' })).status, 410);
+  assert.equal((await member.post('/api/auth/login', { email: 'sekar@krona.co.id', password: 'a brand new password' })).status, 200);
+
+  const adminLink = await owner.post(`/api/members/${ids.member}/reset-link`);
+  assert.match(adminLink.body.link, /\/reset\//);
+  assert.equal((await guest.post(`/api/members/${ids.member}/reset-link`)).status, 403);
+
+  const second = new Client();
+  await second.post('/api/auth/login', { email: 'indra@krona.co.id', password: PW });
+  const ob = (await owner.get('/api/bootstrap')).body;
+  assert.equal((await owner.post(`/api/members/${ob.me.id}/sign-out`)).status, 200);
+  assert.equal((await owner.get('/api/bootstrap')).status, 200, 'this device stays signed in');
+  assert.equal((await second.get('/api/bootstrap')).status, 401);
+  assert.equal((await owner.post(`/api/members/${ids.guest}/sign-out`)).status, 200);
+  assert.equal((await guest.get('/api/bootstrap')).status, 401);
+  await guest.post('/api/auth/login', { email: 'amelia@client.com', password: PW });
+});
+
+test('teams: sharing with a team gives its people access', async () => {
+  const t = await owner.post('/api/teams', { name: 'Hanwa client', memberIds: [ids.guest] });
+  assert.equal(t.status, 201);
+  assert.equal((await guest.post('/api/teams', { name: 'Nope' })).status, 403);
+  let gb = (await guest.get('/api/bootstrap')).body;
+  assert.ok(!gb.lists.some((l: { id: string }) => l.id === ids.todo));
+  assert.equal((await owner.put(`/api/grants/list/${ids.todo}`, { grants: [{ memberId: t.body.id, principal: 'team', level: 'comment' }] })).status, 200);
+  gb = (await guest.get('/api/bootstrap')).body;
+  assert.ok(gb.lists.some((l: { id: string }) => l.id === ids.todo), 'team access reaches the guest');
+  assert.equal(gb.levels[ids.todo], 'comment');
+  assert.deepEqual(gb.teams.find((x: { id: string }) => x.id === t.body.id).memberIds, [ids.guest]);
+
+  await owner.put(`/api/grants/list/${ids.todo}`, { grants: [{ memberId: t.body.id, principal: 'team', level: 'comment' }, { memberId: ids.guest, level: 'view' }] });
+  assert.equal((await guest.get('/api/bootstrap')).body.levels[ids.todo], 'view', 'a personal grant beats the team grant');
+
+  await owner.patch(`/api/teams/${t.body.id}`, { memberIds: [] });
+  await owner.put(`/api/grants/list/${ids.todo}`, { grants: [{ memberId: t.body.id, principal: 'team', level: 'comment' }] });
+  assert.ok(!(await guest.get('/api/bootstrap')).body.lists.some((l: { id: string }) => l.id === ids.todo), 'leaving the team removes access');
+  assert.equal((await owner.del(`/api/teams/${t.body.id}`)).status, 200);
+  assert.equal((await owner.get('/api/bootstrap')).body.grants.filter((g: { principal: string }) => g.principal === 'team').length, 0);
+  assert.ok((await memberByEmail('indra@krona.co.id')).lastActiveAt, 'last active is recorded');
+});

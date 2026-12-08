@@ -66,6 +66,12 @@ export class AuthService {
     return rows[0]?.m ?? null;
   }
 
+  /** Remember when someone last used K-OS (at most one write every five minutes). */
+  touch(m: MemberRow) {
+    if (m.lastActiveAt && Date.now() - Date.parse(m.lastActiveAt) < 5 * 60e3) return;
+    void this.db.update(schema.members).set({ lastActiveAt: new Date().toISOString() }).where(eq(schema.members.id, m.id)).catch(() => undefined);
+  }
+
   async findInvite(token: string) {
     const rows = await this.db
       .select({ inv: schema.invitations, m: schema.members, ws: schema.workspaces })
@@ -91,6 +97,7 @@ export class AuthGuard implements CanActivate {
     const m = await this.auth.memberFromToken(req.cookies?.[COOKIE]);
     if (!m) throw fail(401, 'Sign in to continue');
     req.member = m;
+    this.auth.touch(m);
     return true;
   }
 }

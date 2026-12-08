@@ -1,4 +1,4 @@
-import { pgTable, text, integer, boolean, jsonb, doublePrecision, timestamp, index, uniqueIndex } from 'drizzle-orm/pg-core';
+import { pgTable, text, integer, boolean, jsonb, doublePrecision, timestamp, index, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core';
 import type { ChecklistItem, FieldDef, FieldValue, Status } from '../domain/types';
 
 const ts = (n: string) => timestamp(n, { withTimezone: true, mode: 'string' });
@@ -26,6 +26,12 @@ export const members = pgTable(
     notifyEmail: boolean('notify_email').notNull().default(true),
     notifyDigest: boolean('notify_digest').notNull().default(true),
     externalId: text('external_id'),
+    title: text('title').notNull().default(''),
+    /** When the last invitation was sent. Null for people added by an import who were never invited. */
+    invitedAt: ts('invited_at'),
+    lastActiveAt: ts('last_active_at'),
+    /** Set when this record was merged into another person; the record stays for history. */
+    mergedInto: text('merged_into'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => ({ email: uniqueIndex('members_ws_email').on(t.workspaceId, t.email) }),
@@ -91,9 +97,50 @@ export const grants = pgTable('grants', {
   workspaceId: text('workspace_id').notNull(),
   locationType: text('location_type').notNull().$type<'space' | 'folder' | 'list'>(),
   locationId: text('location_id').notNull(),
+  /** A person's id, or a team's id when principal is 'team'. */
   memberId: text('member_id').notNull(),
+  principal: text('principal').notNull().default('member').$type<'member' | 'team'>(),
   level: text('level').notNull().$type<'view' | 'comment' | 'edit' | 'full'>(),
 });
+
+export const teams = pgTable('teams', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  name: text('name').notNull(),
+  color: text('color').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const teamMembers = pgTable(
+  'team_members',
+  {
+    teamId: text('team_id').notNull(),
+    memberId: text('member_id').notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.teamId, t.memberId] }) }),
+);
+
+export const passwordResets = pgTable('password_resets', {
+  tokenHash: text('token_hash').primaryKey(),
+  memberId: text('member_id').notNull(),
+  createdBy: text('created_by').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  usedAt: ts('used_at'),
+});
+
+/** Who changed what about a person: invitations, roles, resets, merges. */
+export const memberEvents = pgTable(
+  'member_events',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    memberId: text('member_id').notNull(),
+    actorId: text('actor_id').notNull(),
+    text: text('text').notNull(),
+    at: ts('at').notNull().defaultNow(),
+  },
+  (t) => ({ member: index('member_events_member').on(t.memberId) }),
+);
 
 export const tasks = pgTable(
   'tasks',

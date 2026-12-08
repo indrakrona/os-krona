@@ -203,7 +203,7 @@ export function LocationView({ route }: { route: Route }) {
       {filter.open && filter.rect && (
         <Popover rect={filter.rect} onClose={filter.close} width={280}>
           <div className="pop__title">Assignee</div>
-          {s.members.map((m) => (
+          {s.members.filter((m) => m.status !== 'removed' || f.assignees.includes(m.id)).map((m) => (
             <MenuItem key={m.id} onClick={() => s.setFilters({ assignees: toggle(f.assignees, m.id) })} checked={f.assignees.includes(m.id)}>
               <Avatar m={m} size="sm" /> {m.name}
             </MenuItem>
