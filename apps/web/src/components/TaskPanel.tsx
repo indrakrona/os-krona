@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { CalendarClock, CalendarDays, CircleDot, Flag, FolderInput, MoreHorizontal, Plus, Tag, Trash2, Users, X, ArrowUpRight, ListChecks, Hash, Type, Link2, ToggleLeft, CornerLeftUp } from 'lucide-react';
 import { useStore, levelOf, can } from '../store';
 import type { FieldDef, Task, FieldType } from '../types';
+import { Attachments } from './Attachments';
+import { SERVER } from '../lib/api';
 import { AssigneeControl, DueControl, FieldControl, PriorityControl, StatusControl } from './cells';
 import { Avatar, MenuItem, Popover, usePopover } from './ui';
 import { statusOf } from '../lib/view';
@@ -117,6 +119,7 @@ function PanelBody({ t, close }: { t: Task; close: () => void }) {
           <div className="sec-h"><h3>Description</h3></div>
           <Description t={t} />
 
+          {SERVER && <Attachments t={t} level={level} />}
           {!t.parentId && <Subtasks t={t} />}
           <Checklist t={t} />
         </div>

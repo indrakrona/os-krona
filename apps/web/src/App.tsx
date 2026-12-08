@@ -5,6 +5,7 @@ import { connectRealtime } from './lib/realtime';
 import { LoginScreen, SetupScreen, InviteScreen, ResetScreen } from './components/AuthScreens';
 import { PeopleView } from './components/PeopleView';
 import { ImportView } from './components/ImportView';
+import { DriveView } from './components/DriveView';
 import type { Route } from './types';
 import { Sidebar } from './components/Sidebar';
 import { LocationView } from './components/LocationView';
@@ -21,7 +22,7 @@ function routeToHash(r: Route): string {
 function hashToRoute(h: string): Route | null {
   const v = h.replace(/^#/, '');
   if (!v) return null;
-  if (v === 'home' || v === 'inbox' || v === 'everything' || v === 'people' || v === 'import') return { kind: v };
+  if (v === 'home' || v === 'inbox' || v === 'everything' || v === 'people' || v === 'import' || v === 'drive') return { kind: v };
   const i = v.indexOf('-');
   if (i < 0) return null;
   const kind = v.slice(0, i);
@@ -130,7 +131,7 @@ export function App() {
     <div className="app">
       <Sidebar />
       <main className="main">
-        {route.kind === 'home' ? <HomeView /> : route.kind === 'inbox' ? <InboxView /> : route.kind === 'people' ? <PeopleView /> : route.kind === 'import' ? <ImportView /> : <LocationView route={route} />}
+        {route.kind === 'home' ? <HomeView /> : route.kind === 'inbox' ? <InboxView /> : route.kind === 'people' ? <PeopleView /> : route.kind === 'import' ? <ImportView /> : route.kind === 'drive' ? <DriveView /> : <LocationView route={route} />}
       </main>
       <TaskPanel />
       {searchOpen && <SearchPalette />}

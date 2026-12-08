@@ -21,10 +21,19 @@ export class DataService {
   async tasksWithDetail(rows: TaskRow[]): Promise<Task[]> {
     if (!rows.length) return [];
     const ids = rows.map((r) => r.id);
-    const [cs, as] = await Promise.all([
+    const [cs, as, files] = await Promise.all([
       this.db.select().from(schema.comments).where(inArray(schema.comments.taskId, ids)).orderBy(asc(schema.comments.createdAt)),
       this.db.select().from(schema.activity).where(inArray(schema.activity.taskId, ids)).orderBy(asc(schema.activity.at)),
+      this.db.select().from(schema.attachments).where(and(inArray(schema.attachments.taskId, ids), isNull(schema.attachments.deletedAt))).orderBy(asc(schema.attachments.createdAt)),
     ]);
+    const inDrive = files.length
+      ? new Set((await this.db.select({ id: schema.driveLinks.entityId }).from(schema.driveLinks).where(and(eq(schema.driveLinks.entityType, 'file'), inArray(schema.driveLinks.entityId, files.map((f) => f.id))))).map((x) => x.id))
+      : new Set<string>();
+    const fBy = new Map<string, NonNullable<Task['attachments']>>();
+    for (const f of files) {
+      if (!fBy.has(f.taskId)) fBy.set(f.taskId, []);
+      fBy.get(f.taskId)!.push({ id: f.id, name: f.name, mime: f.mime, size: f.size, uploadedBy: f.uploadedBy, createdAt: f.createdAt, inDrive: inDrive.has(f.id) });
+    }
     const cBy = new Map<string, Task['comments']>();
     const aBy = new Map<string, Task['activity']>();
     for (const c of cs) {
@@ -53,6 +62,7 @@ export class DataService {
       checklist: r.checklist,
       comments: cBy.get(r.id) ?? [],
       activity: aBy.get(r.id) ?? [],
+      attachments: fBy.get(r.id) ?? [],
       position: r.position,
       createdAt: r.createdAt,
       createdBy: r.createdBy,

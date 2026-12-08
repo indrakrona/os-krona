@@ -6,8 +6,18 @@ import { createApp } from '../app';
 import { MailService } from '../core/mail.service';
 import { ImportService } from '../importer/import.service';
 import { fakeClickUp } from './fake-clickup';
+import { fakeDrive } from './fake-drive';
+import { DriveService } from '../drive/drive.service';
+import { mkdtempSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 
 process.env.DISABLE_DIGEST = '1';
+process.env.DISABLE_DRIVE_TIMER = '1';
+process.env.UPLOAD_DIR = mkdtempSync(join(tmpdir(), 'kos-up-'));
+process.env.GOOGLE_CLIENT_ID = 'cid.apps.googleusercontent.com';
+process.env.GOOGLE_CLIENT_SECRET = 'secret';
+process.env.SECRET_KEY = 'test-secret-key';
 let base = '';
 let app: Awaited<ReturnType<typeof createApp>>['app'];
 let close: () => Promise<void>;
@@ -31,6 +41,15 @@ class Client {
   patch = (p: string, b: unknown) => this.req('PATCH', p, b);
   put = (p: string, b: unknown) => this.req('PUT', p, b);
   del = (p: string) => this.req('DELETE', p);
+  async upload(path: string, name: string, content: string, type = 'application/pdf') {
+    const fd = new FormData();
+    fd.append('file', new Blob([content], { type }), name);
+    const res = await fetch(base + path, { method: 'POST', headers: this.cookie ? { cookie: this.cookie } : {}, body: fd });
+    return { status: res.status, body: (await res.json()) as { id: string } };
+  }
+  async raw(path: string, redirect: 'follow' | 'manual' = 'follow') {
+    return fetch(base + path, { headers: this.cookie ? { cookie: this.cookie } : {}, redirect });
+  }
 }
 
 const owner = new Client();
@@ -419,4 +438,87 @@ test('teams: sharing with a team gives its people access', async () => {
   assert.equal((await owner.del(`/api/teams/${t.body.id}`)).status, 200);
   assert.equal((await owner.get('/api/bootstrap')).body.grants.filter((g: { principal: string }) => g.principal === 'team').length, 0);
   assert.ok((await memberByEmail('indra@krona.co.id')).lastActiveAt, 'last active is recorded');
+});
+
+test('attachments: upload, download, and only people with access can get them', async () => {
+  const b = (await owner.get('/api/bootstrap')).body;
+  const t = b.tasks.find((x: { parentId: string | null }) => !x.parentId);
+  ids.fileTask = t.id;
+  const up = await owner.upload(`/api/tasks/${t.id}/attachments`, 'Brief Hanwa.pdf', 'hello pdf');
+  assert.equal(up.status, 201, JSON.stringify(up.body));
+  ids.file = up.body.id;
+  const task = (await owner.get('/api/bootstrap')).body.tasks.find((x: { id: string }) => x.id === t.id);
+  assert.equal(task.attachments[0].name, 'Brief Hanwa.pdf');
+  assert.equal(task.attachments[0].inDrive, false);
+  assert.ok(task.activity.some((a: { text: string }) => a.text === 'attached Brief Hanwa.pdf'));
+  const dl = await owner.raw(`/api/attachments/${ids.file}`);
+  assert.equal(dl.status, 200);
+  assert.equal(await dl.text(), 'hello pdf');
+  assert.match(dl.headers.get('content-disposition') ?? '', /Brief Hanwa\.pdf/);
+  assert.equal((await guest.raw(`/api/attachments/${ids.file}`)).status, 403);
+  assert.equal((await guest.upload(`/api/tasks/${t.id}/attachments`, 'x.txt', 'x')).status, 403);
+});
+
+test('Google Drive mirrors spaces, folders, lists and files, and keeps deleted things renamed', async () => {
+  const drive = app.get(DriveService);
+  const g = fakeDrive();
+  drive.fetchImpl = g.fetchImpl as never;
+  drive.delayMs = 0;
+  const ws = (await owner.get('/api/bootstrap')).body.workspace.id;
+  assert.equal((await member.post('/api/drive/connect')).status, 403, 'only owners connect');
+  const c = await owner.post('/api/drive/connect');
+  assert.match(c.body.url, /client_id=cid\.apps/);
+  assert.match(c.body.url, /drive\.file/);
+  const state = new URL(c.body.url).searchParams.get('state')!;
+  const badState = await owner.raw(`/api/drive/callback?code=good&state=nope`, 'manual');
+  assert.match(badState.headers.get('location') ?? '', /drive=error/);
+  const ok = await new Client().raw(`/api/drive/callback?code=good&state=${state}`, 'manual');
+  assert.match(ok.headers.get('location') ?? '', /drive=connected/);
+  await new Promise((r) => setTimeout(r, 20));
+  await drive.sync(ws);
+
+  const b = (await owner.get('/api/bootstrap')).body;
+  const root = g.byName('K-OS Krona')!;
+  assert.ok(root, 'a K-OS folder in My Drive');
+  const space = b.spaces.find((x: { id: string }) => x.id === ids.space);
+  const spaceF = g.childrenOf(root.id).find((i) => i.name === space.name)!;
+  assert.ok(spaceF, 'space folder');
+  const folderF = g.childrenOf(spaceF.id).find((i) => i.name === 'Plus 500')!;
+  assert.ok(folderF, 'folder inside the space');
+  assert.ok(g.childrenOf(folderF.id).some((i) => i.name === 'Content Calendar'), 'list inside the folder');
+  const st = (await owner.get('/api/drive/status')).body;
+  assert.equal(st.connected, true);
+  assert.equal(st.email, 'indra@krona.co.id');
+  assert.equal(st.folders.synced, st.folders.total, 'every space, folder and list, archive included');
+  assert.deepEqual(st.files, { total: 1, synced: 1 });
+  assert.equal(st.lastError, null);
+
+  const task = b.tasks.find((x: { id: string }) => x.id === ids.fileTask);
+  const fileName = `KR-${task.key} - Brief Hanwa.pdf`;
+  const file = g.byName(fileName)!;
+  assert.ok(file, 'the file is in Drive with the task number');
+  const listName = b.lists.find((l: { id: string }) => l.id === task.listId).name;
+  assert.equal(g.items.get(file.parents[0])!.name, listName, 'files go in their list folder');
+  assert.equal(file.content, 'hello pdf');
+  assert.equal(task.attachments[0].inDrive, true);
+  assert.equal(await (await owner.raw(`/api/attachments/${ids.file}`)).text(), 'hello pdf', 'downloads come from Drive once the server copy is gone');
+
+  // Rename and move.
+  await owner.patch(`/api/lists/${ids.todo}`, { name: 'To-Dos 2027' });
+  if (task.listId !== ids.todo) await owner.post(`/api/tasks/${task.id}/move`, { listId: ids.todo });
+  await drive.sync(ws);
+  const todoF = g.byName('To-Dos 2027')!;
+  assert.ok(todoF, 'renamed list folder');
+  assert.equal(g.byName(fileName)!.parents[0], todoF.id, 'the file moved with its task');
+
+  // Deleting: renamed in Drive and kept.
+  await owner.del(`/api/attachments/${ids.file}`);
+  await drive.sync(ws);
+  assert.ok(g.byName(`KR-${task.key} - Brief Hanwa - Deleted from K-OS.pdf`), 'deleted files stay, renamed');
+  await owner.upload(`/api/tasks/${task.id}/attachments`, 'Moodboard.png', 'png!', 'image/png');
+  await drive.sync(ws);
+  await owner.del(`/api/lists/${ids.todo}`);
+  await drive.sync(ws);
+  assert.ok(g.byName('To-Dos 2027 - Deleted from K-OS'), 'deleted lists stay, renamed');
+  assert.ok(g.byName(`KR-${task.key} - Moodboard.png`), 'files inside a deleted list keep their names');
 });

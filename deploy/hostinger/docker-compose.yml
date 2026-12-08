@@ -23,7 +23,13 @@ services:
       SETUP_CODE: ${SETUP_CODE:-}
       DEPLOY_REV: ${DEPLOY_REV:-0}
       RECOVER_EMAIL: ${RECOVER_EMAIL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      SECRET_KEY: ${SECRET_KEY:-}
+      UPLOAD_DIR: /app/data/uploads
       TZ: Asia/Jakarta
+    volumes:
+      - uploads:/app/data/uploads
     labels:
       traefik.enable: "true"
       traefik.http.routers.kos.rule: Host(`${DOMAIN}`) || Host(`${ALT_DOMAIN:-k-os.31-97-67-61.sslip.io}`)
@@ -69,3 +75,4 @@ services:
 
 volumes:
   pgdata:
+  uploads:

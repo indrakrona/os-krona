@@ -117,9 +117,21 @@ export interface Task {
   checklist: ChecklistItem[];
   comments: Comment[];
   activity: Activity[];
+  attachments?: Attachment[];
   position: number;
   createdAt: string;
   createdBy: string;
+}
+
+export interface Attachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  uploadedBy: string;
+  createdAt: string;
+  /** True once the file is in the connected Google Drive. */
+  inDrive: boolean;
 }
 
 export interface Notice {
@@ -140,6 +152,7 @@ export type Route =
   | { kind: 'everything' }
   | { kind: 'people' }
   | { kind: 'import' }
+  | { kind: 'drive' }
   | { kind: 'space'; id: string }
   | { kind: 'folder'; id: string }
   | { kind: 'list'; id: string };

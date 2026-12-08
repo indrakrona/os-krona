@@ -5,6 +5,7 @@ import { DB_TOKEN, bad, config, notFound, str, type MemberRow } from '../core/ba
 import { AccessService } from '../core/access.service';
 import { RealtimeGateway } from '../core/realtime.gateway';
 import { ClickUpImporter, type Fetch } from './clickup';
+import { DriveService } from '../drive/drive.service';
 import { uid } from '../domain/logic';
 
 @Injectable()
@@ -18,6 +19,7 @@ export class ImportService {
     @Inject(DB_TOKEN) private db: DB,
     private access: AccessService,
     private rt: RealtimeGateway,
+    private drive: DriveService,
   ) {}
 
   private importer(me: MemberRow, token: string, onLog?: (l: string) => void) {
@@ -63,6 +65,7 @@ export class ImportService {
         await this.db.update(schema.importJobs).set({ status: 'failed', error: (e as Error).message, counts: imp.counts, log: lines.slice(-400), finishedAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
       }
       this.rt.emitStructure(me.workspaceId);
+      this.drive.kick(me.workspaceId);
     })();
     this.running.set(id, job);
     return { id };

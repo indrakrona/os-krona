@@ -224,3 +224,52 @@ export const importJobs = pgTable('import_jobs', {
   startedAt: ts('started_at').notNull().defaultNow(),
   finishedAt: ts('finished_at'),
 });
+
+/** Files attached to tasks. Kept on the server until Google Drive has them (when Drive is connected). */
+export const attachments = pgTable(
+  'attachments',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    taskId: text('task_id').notNull(),
+    name: text('name').notNull(),
+    mime: text('mime').notNull(),
+    size: integer('size').notNull(),
+    uploadedBy: text('uploaded_by').notNull(),
+    /** Path under UPLOAD_DIR while the file is kept on the server; null once only Drive has it. */
+    localPath: text('local_path'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    deletedAt: ts('deleted_at'),
+  },
+  (t) => ({ task: index('attachments_task').on(t.taskId) }),
+);
+
+/** The Google account whose Drive mirrors this workspace. */
+export const driveAccounts = pgTable('drive_accounts', {
+  workspaceId: text('workspace_id').primaryKey(),
+  email: text('email').notNull(),
+  /** Encrypted with SECRET_KEY. */
+  refreshToken: text('refresh_token').notNull(),
+  rootFolderId: text('root_folder_id').notNull(),
+  connectedBy: text('connected_by').notNull(),
+  connectedAt: ts('connected_at').notNull().defaultNow(),
+  lastSyncAt: ts('last_sync_at'),
+  lastError: text('last_error'),
+});
+
+/** Which Drive folder or file stands for which space, folder, list or attachment. */
+export const driveLinks = pgTable(
+  'drive_links',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    entityType: text('entity_type').notNull().$type<'space' | 'folder' | 'list' | 'file'>(),
+    entityId: text('entity_id').notNull(),
+    driveId: text('drive_id').notNull(),
+    /** The name and parent Drive last got from K-OS, to spot renames and moves. */
+    name: text('name').notNull(),
+    parentDriveId: text('parent_drive_id').notNull(),
+    deletedAt: ts('deleted_at'),
+  },
+  (t) => ({ entity: uniqueIndex('drive_links_entity').on(t.workspaceId, t.entityType, t.entityId) }),
+);

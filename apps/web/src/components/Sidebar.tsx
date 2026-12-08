@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react';
-import { ChevronRight, Folder as FolderIcon, Home, Inbox, Layers, Lock, MoreHorizontal, Plus, Search, Settings, Star, RotateCcw, Users, Download, LogOut, WifiOff } from 'lucide-react';
+import { ChevronRight, Folder as FolderIcon, Home, Inbox, Layers, Lock, MoreHorizontal, Plus, Search, Settings, Star, RotateCcw, Users, Download, LogOut, WifiOff, HardDrive } from 'lucide-react';
 import { useStore, useMe, isAdmin, levelOf, can } from '../store';
 import { SERVER, patch as apiPatch, post } from '../lib/api';
 import { useDialog } from './Dialogs';
@@ -86,6 +86,11 @@ export function Sidebar() {
           {SERVER && admin && (
             <button className={cx('nav-item', s.route.kind === 'import' && 'is-on')} onClick={() => go({ kind: 'import' })}>
               <Download className="ic" /> Import from ClickUp
+            </button>
+          )}
+          {SERVER && admin && (
+            <button className={cx('nav-item', s.route.kind === 'drive' && 'is-on')} onClick={() => go({ kind: 'drive' })}>
+              <HardDrive className="ic" /> Google Drive
             </button>
           )}
 

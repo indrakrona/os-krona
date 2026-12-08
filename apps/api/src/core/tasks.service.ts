@@ -6,6 +6,7 @@ import { AccessService, type Ctx } from './access.service';
 import { DataService } from './data.service';
 import { NotifyService } from './notify.service';
 import { RealtimeGateway } from './realtime.gateway';
+import { DriveService } from '../drive/drive.service';
 import { cleanId, describeChange, mapStatus, statusesForList, uid } from '../domain/logic';
 import type { ChecklistItem, FieldValue, Priority, Task } from '../domain/types';
 
@@ -22,6 +23,7 @@ export class TasksService {
     private data: DataService,
     private notify: NotifyService,
     private rt: RealtimeGateway,
+    private drive: DriveService,
   ) {}
 
   private statusSource(ctx: Ctx) {
@@ -194,6 +196,7 @@ export class TasksService {
     const name = ctx.lists.find((l) => l.id === listId)?.name ?? '';
     await this.log(me.workspaceId, id, me.id, [`moved this to ${name}`]);
     await this.rt.emitForList(me.workspaceId, row.listId, 'task:remove', { id, subtaskIds: subs.map((s) => s.id) });
+    this.drive.kick(me.workspaceId);
     for (const s of subs) await this.broadcast(s.id);
     return this.broadcast(id);
   }

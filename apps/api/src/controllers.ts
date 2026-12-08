@@ -1,4 +1,6 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
 import type { Request, Response } from 'express';
 import { Me, Public, bad, fail, str, type MemberRow } from './core/base';
 import { AuthService, COOKIE, tokenHash } from './core/auth.service';
@@ -11,6 +13,10 @@ import { NotifyService } from './core/notify.service';
 import { DigestService } from './core/digest.service';
 import { MailService } from './core/mail.service';
 import { ImportService } from './importer/import.service';
+import { AttachmentsService, MAX_UPLOAD, type Uploaded } from './core/attachments.service';
+import { DriveService, uploadDir } from './drive/drive.service';
+import { config } from './core/base';
+import { uid } from './domain/logic';
 import type { LocType } from './core/access.service';
 
 type B = Record<string, unknown>;
@@ -255,4 +261,74 @@ export class ImportController {
   @Post('preview') @HttpCode(200) preview(@Me() me: MemberRow, @Body() b: B) { return this.i.preview(me, b.token); }
   @Post() start(@Me() me: MemberRow, @Body() b: B) { return this.i.start(me, b); }
   @Get('jobs/:id') job(@Me() me: MemberRow, @Param('id') id: string) { return this.i.job(me, id); }
+}
+
+const uploads = diskStorage({
+  destination: (_req, _file, cb) => cb(null, uploadDir()),
+  filename: (_req, _file, cb) => cb(null, uid('up-')),
+});
+
+@Controller('api')
+export class AttachmentsController {
+  constructor(private a: AttachmentsService) {}
+
+  @Post('tasks/:id/attachments')
+  @UseInterceptors(FileInterceptor('file', { storage: uploads, limits: { fileSize: MAX_UPLOAD } }))
+  upload(@Me() me: MemberRow, @Param('id') id: string, @UploadedFile() file: Uploaded | undefined) {
+    return this.a.add(me, id, file);
+  }
+
+  @Get('attachments/:id')
+  download(@Me() me: MemberRow, @Param('id') id: string, @Query('inline') inline: string | undefined, @Res() res: Response) {
+    return this.a.download(me, id, res, inline === '1');
+  }
+
+  @Delete('attachments/:id')
+  remove(@Me() me: MemberRow, @Param('id') id: string) {
+    return this.a.remove(me, id);
+  }
+}
+
+@Controller('api/drive')
+export class DriveController {
+  constructor(private d: DriveService) {}
+
+  @Get('status')
+  status(@Me() me: MemberRow) {
+    return this.d.status(me);
+  }
+
+  @Post('connect')
+  @HttpCode(200)
+  connect(@Me() me: MemberRow) {
+    return this.d.connectUrl(me);
+  }
+
+  /** Google sends the owner back here. The state value proves the sign-in started in K-OS. */
+  @Public()
+  @Get('callback')
+  async callback(@Query('code') code: string | undefined, @Query('state') state: string | undefined, @Query('error') error: string | undefined, @Res() res: Response) {
+    const back = (q: string) => res.redirect(`${config().appUrl}/?${q}#drive`);
+    if (error || !code || !state) return back(`drive=error&message=${encodeURIComponent(error === 'access_denied' ? 'You did not allow access, so nothing changed.' : 'Google did not finish the sign-in.')}`);
+    try {
+      await this.d.finish(code, state);
+      return back('drive=connected');
+    } catch (e) {
+      return back(`drive=error&message=${encodeURIComponent((e as Error).message)}`);
+    }
+  }
+
+  @Post('disconnect')
+  @HttpCode(200)
+  disconnect(@Me() me: MemberRow) {
+    return this.d.disconnect(me);
+  }
+
+  @Post('sync')
+  @HttpCode(200)
+  sync(@Me() me: MemberRow) {
+    if (me.role !== 'owner' && me.role !== 'admin') throw fail(403, 'Only owners and admins can do this');
+    this.d.kick(me.workspaceId, 0);
+    return { ok: true };
+  }
 }

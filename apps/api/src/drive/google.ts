@@ -1,0 +1,150 @@
+import { createReadStream, statSync } from 'fs';
+import { Readable } from 'stream';
+
+/** Only files and folders K-OS creates. K-OS cannot see the rest of the Drive. */
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
+const TOKEN = 'https://oauth2.googleapis.com/token';
+const API = 'https://www.googleapis.com/drive/v3';
+const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+const FOLDER = 'application/vnd.google-apps.folder';
+
+export type FetchLike = (url: string, init?: RequestInit & { duplex?: 'half' }) => Promise<Response>;
+
+export class DriveError extends Error {
+  constructor(
+    message: string,
+    public status = 0,
+    /** The Google account must be connected again (access was revoked or expired). */
+    public reconnect = false,
+  ) {
+    super(message);
+  }
+}
+
+export const googleConfig = () => ({
+  clientId: process.env.GOOGLE_CLIENT_ID ?? '',
+  clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? '',
+});
+
+export function authUrl(redirectUri: string, state: string) {
+  const q = new URLSearchParams({
+    client_id: googleConfig().clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: `${DRIVE_SCOPE} openid email`,
+    access_type: 'offline',
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+    state,
+  });
+  return `${AUTH}?${q}`;
+}
+
+/** Trade the code from Google's consent screen for a refresh token and the account's email. */
+export async function exchangeCode(fetchImpl: FetchLike, code: string, redirectUri: string) {
+  const { clientId, clientSecret } = googleConfig();
+  const res = await fetchImpl(TOKEN, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code' }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { refresh_token?: string; access_token?: string; id_token?: string; error_description?: string };
+  if (!res.ok || !data.refresh_token) throw new DriveError(data.error_description || 'Google did not give K-OS access. Try connecting again.', res.status);
+  let email = '';
+  try {
+    email = JSON.parse(Buffer.from((data.id_token ?? '').split('.')[1] ?? '', 'base64url').toString()).email ?? '';
+  } catch {
+    /* no id token: email stays blank */
+  }
+  return { refreshToken: data.refresh_token, accessToken: data.access_token ?? '', email };
+}
+
+/** A small Google Drive client that acts for one connected account. */
+export class DriveClient {
+  private access = '';
+  private expires = 0;
+
+  constructor(
+    private refreshToken: string,
+    private fetchImpl: FetchLike = fetch,
+  ) {}
+
+  private async token() {
+    if (this.access && Date.now() < this.expires - 60_000) return this.access;
+    const { clientId, clientSecret } = googleConfig();
+    const res = await this.fetchImpl(TOKEN, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ refresh_token: this.refreshToken, client_id: clientId, client_secret: clientSecret, grant_type: 'refresh_token' }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string };
+    if (!res.ok || !data.access_token) {
+      const revoked = data.error === 'invalid_grant';
+      throw new DriveError(revoked ? 'Google access was withdrawn or expired. Connect Google Drive again.' : 'K-OS could not sign in to Google Drive.', res.status, revoked);
+    }
+    this.access = data.access_token;
+    this.expires = Date.now() + (data.expires_in ?? 3600) * 1000;
+    return this.access;
+  }
+
+  private async call(url: string, init: RequestInit & { duplex?: 'half' } = {}, retry = true): Promise<Response> {
+    const res = await this.fetchImpl(url, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${await this.token()}` } });
+    if (res.status === 401 && retry) {
+      this.access = '';
+      return this.call(url, init, false);
+    }
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new DriveError(body.error?.message ?? `Google Drive answered ${res.status}`, res.status);
+    }
+    return res;
+  }
+
+  async createFolder(name: string, parent?: string): Promise<string> {
+    const res = await this.call(`${API}/files?fields=id&supportsAllDrives=true`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, mimeType: FOLDER, ...(parent ? { parents: [parent] } : {}) }),
+    });
+    return ((await res.json()) as { id: string }).id;
+  }
+
+  /** Rename and/or move a file or folder. */
+  async update(id: string, change: { name?: string; from?: string; to?: string }) {
+    const q = new URLSearchParams({ fields: 'id', supportsAllDrives: 'true' });
+    if (change.to && change.from !== change.to) {
+      q.set('addParents', change.to);
+      if (change.from) q.set('removeParents', change.from);
+    }
+    await this.call(`${API}/files/${encodeURIComponent(id)}?${q}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(change.name ? { name: change.name } : {}),
+    });
+  }
+
+  /** Upload a file from disk with a resumable upload (works for large files). */
+  async upload(name: string, mime: string, parent: string, path: string): Promise<string> {
+    const size = statSync(path).size;
+    const start = await this.call(`${UPLOAD}/files?uploadType=resumable&fields=id&supportsAllDrives=true`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': mime, 'x-upload-content-length': String(size) },
+      body: JSON.stringify({ name, parents: [parent] }),
+    });
+    const location = start.headers.get('location');
+    if (!location) throw new DriveError('Google Drive did not accept the upload');
+    const res = await this.fetchImpl(location, {
+      method: 'PUT',
+      headers: { 'content-type': mime, 'content-length': String(size) },
+      body: Readable.toWeb(createReadStream(path)) as unknown as RequestInit["body"],
+      duplex: 'half',
+    });
+    if (!res.ok) throw new DriveError(`Uploading to Google Drive failed (${res.status})`, res.status);
+    return ((await res.json()) as { id: string }).id;
+  }
+
+  async download(id: string): Promise<Response> {
+    return this.call(`${API}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`);
+  }
+}

@@ -4,6 +4,7 @@ import { schema, type DB } from '../db';
 import { DB_TOKEN, bad, notFound, str, type MemberRow } from './base';
 import { AccessService, type Ctx, type LocType } from './access.service';
 import { RealtimeGateway } from './realtime.gateway';
+import { DriveService } from '../drive/drive.service';
 import { cleanId, defaultStatuses, LEVELS, mapStatus, statusesForList, uid, type Level } from '../domain/logic';
 import type { FieldDef, Status, StatusGroup } from '../domain/types';
 
@@ -46,10 +47,12 @@ export class StructureService {
     @Inject(DB_TOKEN) private db: DB,
     private access: AccessService,
     private rt: RealtimeGateway,
+    private drive: DriveService,
   ) {}
 
   private done(ws: string) {
     this.rt.emitStructure(ws);
+    this.drive.kick(ws);
     return { ok: true };
   }
 
@@ -80,7 +83,7 @@ export class StructureService {
       isPrivate: !!raw.isPrivate,
       position: count + 1,
     });
-    this.rt.emitStructure(me.workspaceId);
+    this.done(me.workspaceId);
     return { id };
   }
 
@@ -135,7 +138,7 @@ export class StructureService {
     for (const [i, l] of lists.entries()) {
       await this.db.insert(schema.lists).values({ id: cleanId(l.id, 'l-'), workspaceId: me.workspaceId, spaceId, folderId: id, name: str(l.name, 80) || 'List', fields: cleanFields(l.fields), position: i + 1 });
     }
-    this.rt.emitStructure(me.workspaceId);
+    this.done(me.workspaceId);
     return { id };
   }
 
@@ -180,7 +183,7 @@ export class StructureService {
       fields: cleanFields(raw.fields),
       position: ctx.lists.filter((l) => l.spaceId === spaceId && l.folderId === folderId).length + 1,
     });
-    this.rt.emitStructure(me.workspaceId);
+    this.done(me.workspaceId);
     return { id };
   }
 
