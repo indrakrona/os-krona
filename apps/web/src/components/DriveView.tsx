@@ -155,8 +155,8 @@ function AppForm({ st, onSaved, onCancel }: { st: Status; onSaved: () => void; o
       <p>Then paste the client ID and secret that Google shows you. The secret is stored encrypted and never shown again.</p>
       {!st.canStoreSettings && <p className="auth__err">The server is missing SECRET_KEY, so it cannot store these yet.</p>}
       <div className="row2">
-        <label className="fl"><span>Client ID</span><input type="text" value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="…apps.googleusercontent.com" spellCheck={false} autoComplete="off" /></label>
-        <label className="fl"><span>Client secret</span><input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="GOCSPX-…" autoComplete="off" /></label>
+        <label className="fl"><span>Client ID</span><input type="text" value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="…apps.googleusercontent.com" spellCheck={false} name="google_client_id" autoComplete="off" data-1p-ignore data-lpignore="true" /></label>
+        <label className="fl"><span>Client secret</span><input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="GOCSPX-…" name="google_client_secret" autoComplete="new-password" data-1p-ignore data-lpignore="true" /></label>
       </div>
       {err && <p className="auth__err">{err}</p>}
       <div className="pp__acts">
