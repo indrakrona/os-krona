@@ -241,6 +241,19 @@ export class PeopleService {
     return { ok: true };
   }
 
+  /**
+   * Owner recovery for when email is not set up: with RECOVER_EMAIL set, the server writes a
+   * one-hour, single-use reset link for that active person to its log at startup. Remove the variable afterwards.
+   */
+  async recoveryLink(rawEmail: string) {
+    const email = rawEmail.trim().toLowerCase();
+    const [m] = await this.db.select().from(schema.members).where(and(eq(schema.members.email, email), eq(schema.members.status, 'active')));
+    if (!m) return null;
+    const link = await this.createReset(m, m.id, HOUR);
+    await memberEvent(this.db, m.workspaceId, m.id, m.id, 'Password reset link made from the server (RECOVER_EMAIL)');
+    return link;
+  }
+
   private async createReset(m: MemberRow, by: string, ttl: number) {
     const token = newToken();
     await this.db.insert(schema.passwordResets).values({ tokenHash: tokenHash(token), memberId: m.id, createdBy: by, expiresAt: new Date(Date.now() + ttl).toISOString() });

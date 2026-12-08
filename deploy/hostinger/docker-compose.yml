@@ -22,6 +22,7 @@ services:
       MAIL_FROM: ${MAIL_FROM:-K-OS <no-reply@krona.co.id>}
       SETUP_CODE: ${SETUP_CODE:-}
       DEPLOY_REV: ${DEPLOY_REV:-0}
+      RECOVER_EMAIL: ${RECOVER_EMAIL:-}
       TZ: Asia/Jakarta
     labels:
       traefik.enable: "true"
