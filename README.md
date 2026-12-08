@@ -7,12 +7,23 @@ Krona's own project management app: Spaces, Folders, Lists and Tasks with List, 
 | `apps/web` | React app. `npm run build` makes the browser-only demo; `npm run build:server` makes the app that talks to the API. |
 | `apps/api` | NestJS API on PostgreSQL, with Socket.IO for live updates. Serves the web app too. |
 
-## Run it on a server (production)
+## Krona's live instance
+
+K-OS runs on the Hostinger VPS at https://os.krona.co.id, behind the Traefik project that serves Krona's other sites. Two Docker Manager projects:
+
+- `k-os-builder` (deploy/hostinger/builder.yml) builds the `k-os:main` image on the VPS from this repo.
+- `k-os` (deploy/hostinger/docker-compose.yml) runs the app, PostgreSQL 16 and a nightly backup to `/docker/k-os/backups` (kept 14 days).
+
+To ship a new version: push to `main`, restart `k-os-builder` and wait for KOS-BUILD-OK in its logs, then set `DEPLOY_REV` in the `k-os` project's environment to the new commit id so the app container is recreated. Secrets (database password, setup code, SMTP) live only in that project's environment on the VPS.
+
+## Run it on another server
+
+This uses `docker-compose.standalone.yml`, which brings its own Caddy for HTTPS. Do not use it on the Hostinger VPS: Traefik already holds ports 80 and 443 there.
 
 Needs a Linux server with Docker, and a domain such as `os.krona.co.id` pointing at it.
 
 1. Copy `.env.example` to `.env` and fill in `DOMAIN`, a long `POSTGRES_PASSWORD`, and `SMTP_URL` (Brevo SMTP works: `smtps://LOGIN:SMTP_KEY@smtp-relay.brevo.com:465`).
-2. `docker compose up -d --build`
+2. `docker compose -f docker-compose.standalone.yml up -d --build`
 3. Open `https://<your domain>`. The first visit asks you to create the workspace and the owner account.
 4. Go to **People** and invite the team. Each person gets an email with a link to set their password. If email is not set up yet, copy the link shown on screen and send it yourself.
 5. Go to **Import from ClickUp** to bring your work over (below).
@@ -25,7 +36,7 @@ Caddy in the compose file gets and renews the HTTPS certificate automatically. D
 docker compose exec -T db pg_dump -U kos kos | gzip > kos-$(date +%F).sql.gz
 ```
 
-Restore with `gunzip -c file.sql.gz | docker compose exec -T db psql -U kos kos`. Test a restore once before rollout.
+Restore with `gunzip -c file.sql.gz | docker compose -f docker-compose.standalone.yml exec -T db psql -U kos kos`. Test a restore once before rollout.
 
 ## Moving from ClickUp
 
