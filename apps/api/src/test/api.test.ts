@@ -459,6 +459,32 @@ test('attachments: upload, download, and only people with access can get them', 
   assert.equal((await guest.upload(`/api/tasks/${t.id}/attachments`, 'x.txt', 'x')).status, 403);
 });
 
+test('comments can carry files: drafts stay hidden until the comment is sent', async () => {
+  const t = ids.fileTask;
+  const fd = new FormData();
+  fd.append('draft', '1');
+  fd.append('file', new Blob(['screen'], { type: 'image/png' }), 'Screenshot.png');
+  const up = await fetch(`${base}/api/tasks/${t}/attachments`, { method: 'POST', headers: { cookie: owner.cookie }, body: fd });
+  const draft = (await up.json()) as { id: string; name: string };
+  assert.equal(up.status, 201);
+  let task = (await owner.get('/api/bootstrap')).body.tasks.find((x: { id: string }) => x.id === t);
+  assert.ok(!task.attachments.some((a: { id: string }) => a.id === draft.id), 'a draft is not a task file yet');
+  assert.equal((await member.post(`/api/tasks/${t}/comments`, { body: '', attachmentIds: [draft.id] })).status, 400, 'only the uploader can send their draft');
+  const c = await owner.post(`/api/tasks/${t}/comments`, { body: '', attachmentIds: [draft.id] });
+  assert.equal(c.status, 201, JSON.stringify(c.body));
+  task = (await owner.get('/api/bootstrap')).body.tasks.find((x: { id: string }) => x.id === t);
+  const cm = task.comments[task.comments.length - 1];
+  assert.equal(cm.body, '', 'a comment can be just files');
+  assert.equal(task.attachments.find((a: { id: string }) => a.id === draft.id).commentId, cm.id);
+
+  const fd2 = new FormData();
+  fd2.append('draft', '1');
+  fd2.append('file', new Blob(['x'], { type: 'text/plain' }), 'scrap.txt');
+  const scrap = (await (await fetch(`${base}/api/tasks/${t}/attachments`, { method: 'POST', headers: { cookie: owner.cookie }, body: fd2 })).json()) as { id: string };
+  assert.equal((await owner.del(`/api/attachments/${scrap.id}`)).status, 200);
+  assert.equal((await owner.post(`/api/tasks/${t}/comments`, { body: 'hi', attachmentIds: [scrap.id] })).status, 400, 'a removed draft cannot be sent');
+});
+
 test('Google Drive mirrors spaces, folders, lists and files, and keeps deleted things renamed', async () => {
   const drive = app.get(DriveService);
   const g = fakeDrive();
@@ -497,7 +523,7 @@ test('Google Drive mirrors spaces, folders, lists and files, and keeps deleted t
   assert.equal(st.connected, true);
   assert.equal(st.email, 'indra@krona.co.id');
   assert.equal(st.folders.synced, st.folders.total, 'every space, folder and list, archive included');
-  assert.deepEqual(st.files, { total: 1, synced: 1 });
+  assert.deepEqual(st.files, { total: 2, synced: 2 }, 'the task file and the file shared in a comment');
   assert.equal(st.lastError, null);
 
   const task = b.tasks.find((x: { id: string }) => x.id === ids.fileTask);

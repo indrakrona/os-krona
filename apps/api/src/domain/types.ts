@@ -132,6 +132,8 @@ export interface Attachment {
   createdAt: string;
   /** True once the file is in the connected Google Drive. */
   inDrive: boolean;
+  /** The comment it was shared in, if any. */
+  commentId?: string | null;
 }
 
 export interface Notice {

@@ -7,17 +7,18 @@ import type { Level, Task } from '../types';
 
 const MAX = 100 * 1024 * 1024;
 
+export const MAX_FILE = MAX;
 export const fileSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`);
 
-/** Upload one file with progress (fetch cannot report upload progress). */
-function send(taskId: string, file: File, onProgress: (p: number) => void) {
-  return new Promise<void>((resolve, reject) => {
+/** Upload one file with progress (fetch cannot report upload progress). A draft belongs to a comment being written. */
+export function uploadFile(taskId: string, file: File, onProgress: (p: number) => void, draft = false) {
+  return new Promise<{ id: string; name: string; size: number; mime: string }>((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open('POST', `/api/tasks/${encodeURIComponent(taskId)}/attachments`);
     x.withCredentials = true;
     x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     x.onload = () => {
-      if (x.status >= 200 && x.status < 300) return resolve();
+      if (x.status >= 200 && x.status < 300) return resolve(JSON.parse(x.responseText || '{}'));
       let msg = `Upload failed (${x.status})`;
       try {
         msg = JSON.parse(x.responseText).message ?? msg;
@@ -28,6 +29,7 @@ function send(taskId: string, file: File, onProgress: (p: number) => void) {
     };
     x.onerror = () => reject(new Error('K-OS cannot reach the server. Check your connection.'));
     const fd = new FormData();
+    if (draft) fd.append('draft', '1');
     fd.append('file', file, file.name);
     x.send(fd);
   });
@@ -51,7 +53,7 @@ export function Attachments({ t, level }: { t: Task; level: Level | null }) {
       }
       setUploading((u) => [...u, { name: f.name, p: 0 }]);
       try {
-        await send(t.id, f, (p) => setUploading((u) => u.map((x) => (x.name === f.name ? { ...x, p } : x))));
+        await uploadFile(t.id, f, (p) => setUploading((u) => u.map((x) => (x.name === f.name ? { ...x, p } : x))));
       } catch (e) {
         s.toast(`${f.name}: ${(e as Error).message}`);
       }

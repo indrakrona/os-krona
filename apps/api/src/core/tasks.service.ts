@@ -225,14 +225,24 @@ export class TasksService {
     return this.broadcast(id);
   }
 
-  async comment(me: MemberRow, id: string, rawBody: unknown) {
+  async comment(me: MemberRow, id: string, rawBody: unknown, rawFiles?: unknown) {
     const row = await this.data.taskRow(id);
     if (!row || row.workspaceId !== me.workspaceId) throw notFound('Task not found');
     const ctx = await this.access.load(me);
     this.access.require(ctx, 'list', row.listId, 'comment');
     const body = str(rawBody, 20_000).trim();
-    if (!body) throw bad('Write something first');
-    await this.db.insert(schema.comments).values({ id: uid('cm-'), workspaceId: me.workspaceId, taskId: id, authorId: me.id, body });
+    const fileIds = (Array.isArray(rawFiles) ? rawFiles : []).map((x) => str(x, 64)).filter(Boolean).slice(0, 20);
+    const files = fileIds.length
+      ? await this.db.select().from(schema.attachments).where(and(inArray(schema.attachments.id, fileIds), eq(schema.attachments.taskId, id), eq(schema.attachments.uploadedBy, me.id), eq(schema.attachments.draft, true), isNull(schema.attachments.deletedAt)))
+      : [];
+    if (files.length !== fileIds.length) throw bad('One of those files is no longer there. Remove it and attach it again.');
+    if (!body && !files.length) throw bad('Write something first');
+    const commentId = uid('cm-');
+    await this.db.insert(schema.comments).values({ id: commentId, workspaceId: me.workspaceId, taskId: id, authorId: me.id, body });
+    if (files.length) {
+      await this.db.update(schema.attachments).set({ draft: false, commentId }).where(inArray(schema.attachments.id, files.map((f) => f.id)));
+      this.drive.kick(me.workspaceId);
+    }
     const people = await this.db.select().from(schema.members).where(eq(schema.members.workspaceId, me.workspaceId));
     const mentioned = people.filter((m) => m.status === 'active' && new RegExp(`@${m.name.split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(body)).map((m) => m.id);
     // Mentioned people must be able to see the task to be notified.
@@ -243,7 +253,8 @@ export class TasksService {
     }
     const watchers = [...new Set([...row.watchers, me.id, ...canSee])];
     await this.db.update(schema.tasks).set({ watchers }).where(eq(schema.tasks.id, id));
-    const snippet = body.length > 90 ? body.slice(0, 87) + '…' : body;
+    const shared = files.length === 1 ? `shared ${files[0].name}` : `shared ${files.length} files`;
+    const snippet = !body ? shared : body.length > 90 ? body.slice(0, 87) + '…' : body;
     const base = { workspaceId: me.workspaceId, taskId: id, taskName: row.name, actorId: me.id };
     if (canSee.length) await this.notify.notify({ ...base, recipients: canSee, kind: 'mention', text: `mentioned you: "${snippet}"` });
     await this.notify.notify({ ...base, recipients: row.watchers.filter((w) => !canSee.includes(w)), kind: 'comment', text: `commented: "${snippet}"` });

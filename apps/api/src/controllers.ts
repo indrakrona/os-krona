@@ -251,7 +251,7 @@ export class TasksController {
   @Post(':id/move') move(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.t.move(me, id, str(b.listId, 64)); }
   @Delete(':id') remove(@Me() me: MemberRow, @Param('id') id: string) { return this.t.remove(me, id); }
   @Post(':id/restore') restore(@Me() me: MemberRow, @Param('id') id: string) { return this.t.restore(me, id); }
-  @Post(':id/comments') comment(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.t.comment(me, id, b.body); }
+  @Post(':id/comments') comment(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.t.comment(me, id, b.body, b.attachmentIds); }
 }
 
 @Controller('api/import/clickup')
@@ -274,8 +274,8 @@ export class AttachmentsController {
 
   @Post('tasks/:id/attachments')
   @UseInterceptors(FileInterceptor('file', { storage: uploads, limits: { fileSize: MAX_UPLOAD } }))
-  upload(@Me() me: MemberRow, @Param('id') id: string, @UploadedFile() file: Uploaded | undefined) {
-    return this.a.add(me, id, file);
+  upload(@Me() me: MemberRow, @Param('id') id: string, @UploadedFile() file: Uploaded | undefined, @Body() b: B) {
+    return this.a.add(me, id, file, b?.draft === '1');
   }
 
   @Get('attachments/:id')

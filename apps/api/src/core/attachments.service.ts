@@ -3,7 +3,7 @@ import { createReadStream, existsSync, unlinkSync } from 'fs';
 import { join } from 'path';
 import { Readable } from 'stream';
 import type { Response } from 'express';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, lt } from 'drizzle-orm';
 import { schema, type DB } from '../db';
 import { DB_TOKEN, bad, fail, forbidden, notFound, type MemberRow } from './base';
 import { AccessService } from './access.service';
@@ -43,7 +43,7 @@ export class AttachmentsService {
   }
 
   /** People who can comment on a task can attach files to it (clients often send material this way). */
-  async add(me: MemberRow, taskId: string, file: Uploaded | undefined) {
+  async add(me: MemberRow, taskId: string, file: Uploaded | undefined, draft = false) {
     if (!file) throw bad('Choose a file to upload');
     const drop = () => {
       try {
@@ -65,11 +65,30 @@ export class AttachmentsService {
     }
     const id = uid('at-');
     const name = fixName(file.originalname);
-    await this.db.insert(schema.attachments).values({ id, workspaceId: me.workspaceId, taskId, name, mime: file.mimetype || 'application/octet-stream', size: file.size, uploadedBy: me.id, localPath: file.filename });
+    const mime = file.mimetype || 'application/octet-stream';
+    await this.db.insert(schema.attachments).values({ id, workspaceId: me.workspaceId, taskId, name, mime, size: file.size, uploadedBy: me.id, localPath: file.filename, draft });
+    if (draft) {
+      await this.dropOldDrafts(me);
+      return { id, name, size: file.size, mime };
+    }
     await this.log(me.workspaceId, taskId, me.id, `attached ${name}`);
     this.drive.kick(me.workspaceId);
     await this.tasks.broadcast(taskId);
     return { id };
+  }
+
+  /** Files from comments that were never sent, older than a day. */
+  private async dropOldDrafts(me: MemberRow) {
+    const old = await this.db.select().from(schema.attachments).where(and(eq(schema.attachments.uploadedBy, me.id), eq(schema.attachments.draft, true), lt(schema.attachments.createdAt, new Date(Date.now() - 864e5).toISOString())));
+    for (const a of old) {
+      if (a.localPath)
+        try {
+          unlinkSync(join(uploadDir(), a.localPath));
+        } catch {
+          /* already gone */
+        }
+      await this.db.delete(schema.attachments).where(eq(schema.attachments.id, a.id));
+    }
   }
 
   private async find(me: MemberRow, id: string) {
@@ -103,6 +122,17 @@ export class AttachmentsService {
     const { a, row, ctx } = await this.find(me, id);
     const level = this.access.level(ctx, 'list', row.listId);
     if (a.uploadedBy !== me.id && level !== 'edit' && level !== 'full') throw forbidden('You can remove files you added, or any file with edit access');
+    if (a.draft) {
+      // Removed before the comment was sent: it was never shared, so delete it outright.
+      if (a.localPath)
+        try {
+          unlinkSync(join(uploadDir(), a.localPath));
+        } catch {
+          /* already gone */
+        }
+      await this.db.delete(schema.attachments).where(eq(schema.attachments.id, id));
+      return { ok: true };
+    }
     await this.db.update(schema.attachments).set({ deletedAt: new Date().toISOString() }).where(eq(schema.attachments.id, id));
     if (a.localPath) {
       // Never reached Drive: nothing to keep there, so free the disk.

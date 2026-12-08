@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { CalendarClock, CalendarDays, CircleDot, Flag, FolderInput, MoreHorizontal, Plus, Tag, Trash2, Users, X, ArrowUpRight, ListChecks, Hash, Type, Link2, ToggleLeft, CornerLeftUp } from 'lucide-react';
+import { CalendarClock, CalendarDays, CircleDot, Flag, FolderInput, MoreHorizontal, Plus, Tag, Trash2, Users, X, ArrowUpRight, ListChecks, Hash, Type, Link2, ToggleLeft, CornerLeftUp, Paperclip } from 'lucide-react';
 import { useStore, levelOf, can } from '../store';
 import type { FieldDef, Task, FieldType } from '../types';
-import { Attachments } from './Attachments';
-import { SERVER } from '../lib/api';
+import { Attachments, MAX_FILE, fileSize, uploadFile } from './Attachments';
+import { SERVER, del as apiDel } from '../lib/api';
 import { AssigneeControl, DueControl, FieldControl, PriorityControl, StatusControl } from './cells';
 import { Avatar, MenuItem, Popover, usePopover } from './ui';
 import { statusOf } from '../lib/view';
@@ -383,7 +383,8 @@ function Feed({ t, canComment }: { t: Task; canComment: boolean }) {
                   <b>{s.members.find((m) => m.id === it.x.authorId)?.name}</b>
                   <span>{timeAgo(it.at)}</span>
                 </div>
-                <div className="cmt__body">{renderBody(it.x.body, firstNames)}</div>
+                {it.x.body && <div className="cmt__body">{renderBody(it.x.body, firstNames)}</div>}
+                <CommentFiles t={t} commentId={it.x.id} />
               </div>
             </div>
           ),
@@ -395,9 +396,57 @@ function Feed({ t, canComment }: { t: Task; canComment: boolean }) {
   );
 }
 
+type Pending = { key: string; name: string; size: number; p: number; id?: string; failed?: string };
+
+function CommentFiles({ t, commentId }: { t: Task; commentId: string }) {
+  const files = (t.attachments ?? []).filter((a) => a.commentId === commentId);
+  if (!files.length) return null;
+  return (
+    <div className="cfiles">
+      {files.map((f) =>
+        f.mime.startsWith('image/') ? (
+          <a key={f.id} className="cfiles__img" href={`/api/attachments/${f.id}?inline=1`} target="_blank" rel="noreferrer" title={f.name}>
+            <img src={`/api/attachments/${f.id}?inline=1`} alt={f.name} loading="lazy" />
+          </a>
+        ) : (
+          <a key={f.id} className="cfiles__file" href={`/api/attachments/${f.id}?inline=1`} target="_blank" rel="noreferrer">
+            <Paperclip className="ic" /><span>{f.name}</span><small>{fileSize(f.size)}</small>
+          </a>
+        ),
+      )}
+    </div>
+  );
+}
+
 function Composer({ t }: { t: Task }) {
   const s = useStore();
   const [v, setV] = useState('');
+  const [files, setFiles] = useState<Pending[]>([]);
+  const [over, setOver] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const uploading = files.some((f) => !f.id && !f.failed);
+  const ready = files.filter((f) => f.id);
+  const attach = (list: FileList | File[]) => {
+    if (!SERVER) return;
+    for (const file of Array.from(list)) {
+      if (file.size > MAX_FILE) {
+        s.toast(`${file.name} is over 100 MB, so it was not attached`);
+        continue;
+      }
+      const key = uid('pf-');
+      const name = file.name || `Pasted image ${new Date().toLocaleTimeString('en-GB')}.png`;
+      setFiles((x) => [...x, { key, name, size: file.size, p: 0 }]);
+      const named = file.name ? file : new File([file], name, { type: file.type });
+      uploadFile(t.id, named, (p) => setFiles((x) => x.map((f) => (f.key === key ? { ...f, p } : f))), true).then(
+        (r) => setFiles((x) => x.map((f) => (f.key === key ? { ...f, id: r.id, p: 1 } : f))),
+        (e) => setFiles((x) => x.map((f) => (f.key === key ? { ...f, failed: (e as Error).message } : f))),
+      );
+    }
+  };
+  const unattach = (f: Pending) => {
+    setFiles((x) => x.filter((y) => y.key !== f.key));
+    if (f.id) void apiDel(`/api/attachments/${f.id}`).catch(() => undefined);
+  };
   const [mention, setMention] = useState<{ q: string; start: number } | null>(null);
   const [hi, setHi] = useState(0);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -421,15 +470,22 @@ function Composer({ t }: { t: Task }) {
     setMention(null);
     requestAnimationFrame(() => ref.current?.focus());
   };
+  const canSend = !uploading && (!!v.trim() || ready.length > 0);
   const send = () => {
-    if (!v.trim()) return;
-    s.addComment(t.id, v.trim());
+    if (!canSend) return;
+    s.addComment(t.id, v.trim(), ready.map((f) => f.id!));
     setV('');
+    setFiles([]);
     setMention(null);
   };
 
   return (
-    <div className="composer">
+    <div
+      className={cx('composer', over && 'is-over')}
+      onDragOver={(e) => { if (SERVER && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setOver(false); attach(e.dataTransfer.files); } }}
+    >
       {mention && matches.length > 0 && (
         <div className="pop" style={{ position: 'absolute', bottom: '100%', left: 16, marginBottom: -4, top: 'auto' }}>
           <div className="pop__title">Mention someone</div>
@@ -456,12 +512,36 @@ function Composer({ t }: { t: Task }) {
             send();
           }
         }}
-        placeholder="Write a comment. Type @ to mention someone."
+        onPaste={(e) => {
+          if (e.clipboardData.files.length) {
+            e.preventDefault();
+            attach(e.clipboardData.files);
+          }
+        }}
+        placeholder={SERVER ? 'Write a comment, @mention someone, or drop files here.' : 'Write a comment. Type @ to mention someone.'}
         aria-label="Write a comment"
       />
+      {files.length > 0 && (
+        <div className="pfiles">
+          {files.map((f) => (
+            <span key={f.key} className={cx('pfile', f.failed && 'is-failed')} title={f.failed ?? f.name}>
+              <Paperclip className="ic" />
+              <span className="pfile__name">{f.name}</span>
+              {f.failed ? <small>Failed</small> : !f.id ? <i className="pfile__bar"><i style={{ width: `${Math.round(f.p * 100)}%` }} /></i> : <small>{fileSize(f.size)}</small>}
+              <button type="button" onClick={() => unattach(f)} aria-label={`Remove ${f.name}`}><X className="ic" /></button>
+            </span>
+          ))}
+        </div>
+      )}
       <div className="composer__row">
-        <span>Enter to send, Shift+Enter for a new line</span>
-        <button className="btn btn--primary" onClick={send} disabled={!v.trim()}>Comment</button>
+        {SERVER && (
+          <>
+            <button type="button" className="icon-btn" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files"><Paperclip className="ic" /></button>
+            <input ref={picker} type="file" multiple hidden onChange={(e) => { if (e.target.files) attach(e.target.files); e.target.value = ''; }} />
+          </>
+        )}
+        <span>{uploading ? 'Uploading…' : 'Enter to send, Shift+Enter for new line'}</span>
+        <button className="btn btn--primary" onClick={send} disabled={!canSend}>Comment</button>
       </div>
     </div>
   );

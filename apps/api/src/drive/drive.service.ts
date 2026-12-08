@@ -220,7 +220,7 @@ export class DriveService implements OnModuleInit, OnModuleDestroy {
       .select({ id: schema.attachments.id, name: schema.attachments.name, mime: schema.attachments.mime, localPath: schema.attachments.localPath, deletedAt: schema.attachments.deletedAt, listId: schema.tasks.listId, key: schema.tasks.key })
       .from(schema.attachments)
       .innerJoin(schema.tasks, eq(schema.tasks.id, schema.attachments.taskId))
-      .where(and(eq(schema.attachments.workspaceId, ws)));
+      .where(and(eq(schema.attachments.workspaceId, ws), eq(schema.attachments.draft, false)));
   }
 
   private pause() {

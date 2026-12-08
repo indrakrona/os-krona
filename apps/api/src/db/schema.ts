@@ -238,6 +238,10 @@ export const attachments = pgTable(
     uploadedBy: text('uploaded_by').notNull(),
     /** Path under UPLOAD_DIR while the file is kept on the server; null once only Drive has it. */
     localPath: text('local_path'),
+    /** Set when the file was shared in a comment. */
+    commentId: text('comment_id'),
+    /** Uploaded while writing a comment that has not been sent yet. Hidden everywhere until sent. */
+    draft: boolean('draft').notNull().default(false),
     createdAt: ts('created_at').notNull().defaultNow(),
     deletedAt: ts('deleted_at'),
   },

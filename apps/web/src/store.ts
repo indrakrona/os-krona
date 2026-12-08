@@ -122,7 +122,7 @@ interface Actions {
   deleteTask: (id: string) => void;
   deleteTasks: (ids: string[]) => void;
   moveTask: (id: string, listId: string) => void;
-  addComment: (taskId: string, body: string) => void;
+  addComment: (taskId: string, body: string, attachmentIds?: string[]) => void;
   markNotice: (id: string, read: boolean) => void;
   markAllNotices: () => void;
   resetDemo: () => void;
@@ -482,7 +482,7 @@ export const useStore = create<Store>()(
         });
         if (!drafts.has(id)) remoteTask(id, () => post<Task>(`/api/tasks/${id}/move`, { listId }));
       },
-      addComment: (taskId, body) => {
+      addComment: (taskId, body, attachmentIds = []) => {
         set((s) => {
           const now = new Date().toISOString();
           const mentioned = s.members.filter((m) => m.status !== 'removed' && body.includes('@' + m.name.split(' ')[0])).map((m) => m.id);
@@ -494,7 +494,7 @@ export const useStore = create<Store>()(
             ),
           };
         });
-        remoteTask(taskId, () => post<Task>(`/api/tasks/${taskId}/comments`, { body }));
+        remoteTask(taskId, () => post<Task>(`/api/tasks/${taskId}/comments`, { body, attachmentIds }));
       },
       markNotice: (id, read) => {
         set((s) => ({ notices: s.notices.map((n) => (n.id === id ? { ...n, read } : n)) }));

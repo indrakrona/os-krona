@@ -737,3 +737,26 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .copyrow code { background: var(--bg-2); border: 1px solid var(--line); padding: 7px 9px; font-size: 12.5px; overflow-wrap: anywhere; }
 .drive__card .auth__link { align-self: flex-start; }
 @media (max-width: 720px) { .copyrow { grid-template-columns: minmax(0, 1fr) auto; } .copyrow span { grid-column: 1 / -1; } }
+
+/* comment files */
+.composer.is-over { outline: 1px dashed var(--coral); outline-offset: -4px; background: color-mix(in srgb, var(--coral) 4%, var(--bg)); }
+.composer__row .icon-btn { margin-right: 4px; }
+.pfiles { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 0; }
+.pfile { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 30px; padding: 0 4px 0 8px; border: 1px solid var(--line); background: var(--bg); font-size: 12.5px; }
+.pfile .ic { width: 13px; height: 13px; color: var(--muted); flex: none; }
+.pfile__name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.pfile small { color: var(--muted); font-size: 11.5px; }
+.pfile.is-failed { border-color: var(--coral-d); }
+.pfile.is-failed small { color: var(--coral-d); }
+.pfile button { border: 0; background: none; padding: 3px; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.pfile button:hover { color: var(--coral-d); }
+.pfile__bar { width: 48px; height: 3px; background: var(--bg-3); position: relative; display: block; }
+.pfile__bar > i { position: absolute; inset: 0 auto 0 0; background: var(--coral); }
+.cfiles { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.cfiles__img { display: block; border: 1px solid var(--line); background: var(--bg); line-height: 0; }
+.cfiles__img img { max-width: 220px; max-height: 160px; object-fit: cover; }
+.cfiles__file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 9px; border: 1px solid var(--line); background: var(--bg); color: var(--text); text-decoration: none; font-size: 12.5px; }
+.cfiles__file:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.cfiles__file .ic { width: 13px; height: 13px; color: var(--muted); }
+.cfiles__file span { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
+.cfiles__file small { color: var(--muted); }
