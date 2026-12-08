@@ -70,6 +70,7 @@ const readDismissed = (): string[] => {
 };
 
 type Links = { title: string; links: { name: string; email: string; link: string }[]; failed: { name: string; message: string }[] };
+type Creds = { title: string; items: { name: string; email: string; password: string }[]; mustChange: boolean; signInUrl: string; failed: { name: string; message: string }[] };
 
 /* -------------------------------------------------------------------- view */
 
@@ -85,6 +86,8 @@ export function PeopleView() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [inviting, setInviting] = useState(false);
   const [links, setLinks] = useState<Links | null>(null);
+  const [creds, setCreds] = useState<Creds | null>(null);
+  const [pwFor, setPwFor] = useState<string | null>(null);
   const [merging, setMerging] = useState<{ from: string; into?: string } | null>(null);
   const [confirmOff, setConfirmOff] = useState<string[] | null>(null);
   const [dismissed, setDismissed] = useState<string[]>(readDismissed);
@@ -121,10 +124,11 @@ export function PeopleView() {
 
   const runBulk = async (action: string, extra: Record<string, unknown> = {}, title = 'Invitations ready') => {
     try {
-      const r = await post<{ done: string[]; failed: { name: string; message: string }[]; links: { name: string; email: string; link: string }[] }>('/api/members/bulk', { action, ids: [...sel], ...extra });
+      const r = await post<{ done: string[]; failed: { name: string; message: string }[]; links: { name: string; email: string; link: string }[]; logins: { name: string; email: string; password: string }[]; signInUrl: string; mustChange: boolean }>('/api/members/bulk', { action, ids: [...sel], ...extra });
       await s.resync();
       setSel(new Set());
-      if (r.links.length || r.failed.length) setLinks({ title: r.links.length ? title : 'Some changes did not go through', links: r.links, failed: r.failed });
+      if (r.logins.length) setCreds({ title: `${r.logins.length} ${r.logins.length === 1 ? 'login' : 'logins'} ready`, items: r.logins, mustChange: r.mustChange, signInUrl: r.signInUrl, failed: r.failed });
+      else if (r.links.length || r.failed.length) setLinks({ title: r.links.length ? title : 'Some changes did not go through', links: r.links, failed: r.failed });
       else s.toast(`Done for ${r.done.length} ${r.done.length === 1 ? 'person' : 'people'}`);
     } catch (e) {
       s.toast(errMsg(e));
@@ -146,7 +150,7 @@ export function PeopleView() {
       <TopShell
         route={{ kind: 'people' }}
         title="People"
-        actions={admin && <button className="btn btn--primary" onClick={() => setInviting(true)}><UserPlus className="ic" /> Invite people</button>}
+        actions={admin && <button className="btn btn--primary" onClick={() => setInviting(true)}><UserPlus className="ic" /> Add people</button>}
       >
         <div className="tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'people'} className={cx('tab', tab === 'people' && 'is-on')} onClick={() => setTab('people')}>People <span className="muted">{counts.all}</span></button>
@@ -233,7 +237,7 @@ export function PeopleView() {
               {rows.length === 0 && (
                 <div className="pt__empty">
                   {q ? `No one matches "${q}".` : filter === 'deactivated' ? 'No one is deactivated.' : 'No one here yet.'}
-                  {admin && !q && filter === 'all' && <button className="btn btn--primary" onClick={() => setInviting(true)}><UserPlus className="ic" /> Invite people</button>}
+                  {admin && !q && filter === 'all' && <button className="btn btn--primary" onClick={() => setInviting(true)}><UserPlus className="ic" /> Add people</button>}
                 </div>
               )}
             </div>
@@ -245,6 +249,7 @@ export function PeopleView() {
             selected={selected}
             onClear={() => setSel(new Set())}
             onInvite={() => runBulk('invite')}
+            onCreateLogins={() => runBulk('createLogin')}
             onRole={(role) => runBulk('role', { role })}
             onTeam={(teamId, on) => runBulk(on ? 'addToTeam' : 'removeFromTeam', { teamId })}
             onDeactivate={() => setConfirmOff([...sel])}
@@ -254,8 +259,10 @@ export function PeopleView() {
         )}
       </div>
 
-      {openId && <PersonPanel id={openId} onClose={() => setOpenId(null)} onMerge={(from) => setMerging({ from })} onDeactivate={(id) => setConfirmOff([id])} onLinks={setLinks} />}
-      {inviting && <InviteModal onClose={() => setInviting(false)} onDone={(l) => { setInviting(false); setLinks(l); }} />}
+      {openId && <PersonPanel id={openId} onClose={() => setOpenId(null)} onMerge={(from) => setMerging({ from })} onDeactivate={(id) => setConfirmOff([id])} onLinks={setLinks} onSetPassword={setPwFor} />}
+      {inviting && <InviteModal onClose={() => setInviting(false)} onDone={(l) => { setInviting(false); setLinks(l); }} onCreds={(c) => { setInviting(false); setCreds(c); }} />}
+      {pwFor && <PasswordModal id={pwFor} onClose={() => setPwFor(null)} onDone={(c) => { setPwFor(null); setCreds(c); }} />}
+      {creds && <CredsModal data={creds} onClose={() => setCreds(null)} />}
       {links && <LinksModal data={links} onClose={() => setLinks(null)} />}
       {merging && <MergeModal from={merging.from} into={merging.into} onClose={() => setMerging(null)} onDone={() => { setMerging(null); setOpenId(null); }} />}
       {confirmOff && (
@@ -292,6 +299,7 @@ function BulkBar(p: {
   selected: Member[];
   onClear: () => void;
   onInvite: () => void;
+  onCreateLogins: () => void;
   onRole: (r: Role) => void;
   onTeam: (teamId: string, on: boolean) => void;
   onDeactivate: () => void;
@@ -307,6 +315,7 @@ function BulkBar(p: {
   return (
     <div className="bulk" role="toolbar" aria-label="Actions for the selected people">
       <b>{p.selected.length} selected</b>
+      {canInvite && <button className="btn btn--quiet" onClick={p.onCreateLogins}><KeyRound className="ic" /> Create logins</button>}
       {canInvite && <button className="btn btn--quiet" onClick={p.onInvite}><Mail className="ic" /> {states.has('notinvited') && !states.has('invited') ? 'Send invitations' : 'Send invitations again'}</button>}
       <button className="btn btn--quiet" onClick={(e) => role.toggle(e.currentTarget)}>Change role</button>
       <button className="btn btn--quiet" onClick={(e) => team.toggle(e.currentTarget)}><Users className="ic" /> Teams</button>
@@ -341,7 +350,7 @@ interface Detail {
   mergedFrom: { name: string; email: string }[];
 }
 
-function PersonPanel({ id, onClose, onMerge, onDeactivate, onLinks }: { id: string; onClose: () => void; onMerge: (id: string) => void; onDeactivate: (id: string) => void; onLinks: (l: Links) => void }) {
+function PersonPanel({ id, onClose, onMerge, onDeactivate, onLinks, onSetPassword }: { id: string; onClose: () => void; onMerge: (id: string) => void; onDeactivate: (id: string) => void; onLinks: (l: Links) => void; onSetPassword: (id: string) => void }) {
   const s = useStore();
   const me = useMe();
   const m = s.members.find((x) => x.id === id);
@@ -432,13 +441,15 @@ function PersonPanel({ id, onClose, onMerge, onDeactivate, onLinks }: { id: stri
           </Section>
 
           <Section title="Sign-in">
-            {st === 'notinvited' && <p className="pp__p">Not invited yet. {m.name.split(' ')[0]} was added by the ClickUp import and cannot sign in until you invite them.</p>}
+            {st === 'notinvited' && <p className="pp__p">No login yet. Create one with a password you share, or send an invitation link so {m.name.split(' ')[0]} sets their own.</p>}
             {st === 'invited' && <p className="pp__p">Invitation sent {ago(m.invitedAt)}.{detail?.inviteExpiresAt ? ` The link works until ${new Date(detail.inviteExpiresAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}.` : ' The link has expired.'}</p>}
             {st === 'joined' && <p className="pp__p">{m.lastActiveAt ? `Last active ${ago(m.lastActiveAt)}.` : 'Has not been active yet.'}{detail ? ` Signed in on ${detail.sessions} ${detail.sessions === 1 ? 'device' : 'devices'}.` : ''}</p>}
             {st === 'deactivated' && <p className="pp__p">Deactivated. {m.name.split(' ')[0]} cannot sign in. Their tasks and comments still show their name.</p>}
             <div className="pp__acts">
-              {manage && st === 'notinvited' && <button className="btn btn--primary" disabled={busy} onClick={invite}><Mail className="ic" /> Send invitation</button>}
+              {manage && (st === 'notinvited' || st === 'invited') && <button className="btn btn--primary" disabled={busy} onClick={() => onSetPassword(id)}><KeyRound className="ic" /> Create login</button>}
+              {manage && st === 'notinvited' && <button className="btn btn--ghost" disabled={busy} onClick={invite}><Mail className="ic" /> Send invitation link</button>}
               {manage && st === 'invited' && <button className="btn btn--ghost" disabled={busy} onClick={invite}><Mail className="ic" /> Send again</button>}
+              {manage && st === 'joined' && !self && <button className="btn btn--ghost" disabled={busy} onClick={() => onSetPassword(id)}><KeyRound className="ic" /> Set a new password</button>}
               {manage && st === 'invited' && <button className="btn btn--quiet" disabled={busy} onClick={() => act(() => del(`/api/members/${id}/invite`), 'Invitation withdrawn')}>Withdraw invitation</button>}
               {manage && st === 'joined' && !self && (
                 <button className="btn btn--ghost" disabled={busy} onClick={() => act(async () => { const r = await post<{ link: string }>(`/api/members/${id}/reset-link`); setLink({ label: s.mailOn ? `Reset link, also emailed to ${m.email}` : 'Send this reset link yourself. It works for 3 days.', url: r.link }); })}>
@@ -681,14 +692,48 @@ function parseInvitees(text: string) {
   return out;
 }
 
-function InviteModal({ onClose, onDone }: { onClose: () => void; onDone: (l: Links) => void }) {
+function PasswordChoice({ pw, setPw, mustChange, setMustChange }: { pw: { mode: 'generate' | 'type'; value: string }; setPw: (p: { mode: 'generate' | 'type'; value: string }) => void; mustChange: boolean; setMustChange: (v: boolean) => void }) {
+  return (
+    <div className="fl">
+      <span>Password</span>
+      <div className="seg" role="radiogroup" aria-label="Password">
+        <button type="button" className={cx('seg__b', pw.mode === 'generate' && 'is-on')} onClick={() => setPw({ mode: 'generate', value: '' })}>Generate a strong one</button>
+        <button type="button" className={cx('seg__b', pw.mode === 'type' && 'is-on')} onClick={() => setPw({ mode: 'type', value: pw.value })}>Type my own</button>
+      </div>
+      {pw.mode === 'type' && <input type="text" value={pw.value} onChange={(e) => setPw({ mode: 'type', value: e.target.value })} placeholder="At least 10 characters" autoComplete="off" spellCheck={false} name="kos_new_member_password" data-1p-ignore data-lpignore="true" />}
+      <label className="toggle" style={{ marginTop: 4 }}>
+        <input type="checkbox" checked={mustChange} onChange={(e) => setMustChange(e.target.checked)} /> Ask them to choose their own password when they first sign in
+      </label>
+    </div>
+  );
+}
+
+function InviteModal({ onClose, onDone, onCreds }: { onClose: () => void; onDone: (l: Links) => void; onCreds: (c: Creds) => void }) {
   const s = useStore();
   const me = useMe();
+  const [mode, setMode] = useState<'account' | 'link'>('account');
+  const [acc, setAcc] = useState({ name: '', email: '', title: '' });
+  const [pw, setPw] = useState<{ mode: 'generate' | 'type'; value: string }>({ mode: 'generate', value: '' });
+  const [mustChange, setMustChange] = useState(true);
+  const [err, setErr] = useState('');
   const [text, setText] = useState('');
   const [role, setRole] = useState<Role>('member');
   const [team, setTeam] = useState('');
   const [busy, setBusy] = useState(false);
   const people = parseInvitees(text);
+  const createAccount = async () => {
+    setBusy(true);
+    setErr('');
+    try {
+      const r = await post<{ name: string; email: string; password: string; mustChange: boolean; signInUrl: string }>('/api/members/accounts', { ...acc, role, teamId: team || undefined, password: pw.mode === 'type' ? pw.value : undefined, mustChange });
+      await s.resync();
+      onCreds({ title: `${r.name}'s account is ready`, items: [{ name: r.name, email: r.email, password: r.password }], mustChange: r.mustChange, signInUrl: r.signInUrl, failed: [] });
+    } catch (e) {
+      setErr(errMsg(e));
+      setBusy(false);
+    }
+  };
+  const accReady = !!acc.email.trim() && !!acc.name.trim() && (pw.mode === 'generate' || pw.value.length >= 10);
   const submit = async () => {
     setBusy(true);
     const links: Links['links'] = [];
@@ -710,20 +755,38 @@ function InviteModal({ onClose, onDone }: { onClose: () => void; onDone: (l: Lin
   return (
     <Modal
       wide
-      title="Invite people"
-      sub="Paste one or more email addresses. Each person gets a link to set their password."
+      title="Add people"
+      sub={mode === 'account' ? 'Create a login now and share the details yourself, for example on WhatsApp.' : 'Paste one or more email addresses. Each person gets a link to set their own password.'}
       onClose={onClose}
       footer={
         <>
           <button className="btn btn--quiet" onClick={onClose}>Cancel</button>
-          <button className="btn btn--primary" disabled={busy || people.length === 0} onClick={submit}>{busy ? 'Inviting…' : people.length > 1 ? `Invite ${people.length} people` : 'Invite'}</button>
+          {mode === 'account' ? (
+            <button className="btn btn--primary" disabled={busy || !accReady} onClick={createAccount}>{busy ? 'Creating…' : 'Create account'}</button>
+          ) : (
+            <button className="btn btn--primary" disabled={busy || people.length === 0} onClick={submit}>{busy ? 'Inviting…' : people.length > 1 ? `Invite ${people.length} people` : 'Invite'}</button>
+          )}
         </>
       }
     >
-      <label className="fl">
-        <span>Email addresses</span>
-        <textarea className="ta" rows={4} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={'sekar@krona.co.id\nDimas Pratama <dimas@krona.co.id>'} />
-      </label>
+      <div className="seg" role="tablist" aria-label="How to add">
+        <button type="button" role="tab" aria-selected={mode === 'account'} className={cx('seg__b', mode === 'account' && 'is-on')} onClick={() => setMode('account')}>Create account with password</button>
+        <button type="button" role="tab" aria-selected={mode === 'link'} className={cx('seg__b', mode === 'link' && 'is-on')} onClick={() => setMode('link')}>Send invitation links</button>
+      </div>
+      {mode === 'account' ? (
+        <>
+          <div className="row2">
+            <label className="fl"><span>Name</span><input type="text" autoFocus value={acc.name} onChange={(e) => setAcc({ ...acc, name: e.target.value })} placeholder="Sekar Ayu" autoComplete="off" name="kos_new_member_name" /></label>
+            <label className="fl"><span>Email, used to sign in</span><input type="text" inputMode="email" value={acc.email} onChange={(e) => setAcc({ ...acc, email: e.target.value })} placeholder="sekar@krona.co.id" autoComplete="off" name="kos_new_member_email" data-1p-ignore data-lpignore="true" /></label>
+          </div>
+          <label className="fl"><span>Job title, optional</span><input type="text" value={acc.title} onChange={(e) => setAcc({ ...acc, title: e.target.value })} placeholder="Account Manager" autoComplete="off" /></label>
+        </>
+      ) : (
+        <label className="fl">
+          <span>Email addresses</span>
+          <textarea className="ta" rows={4} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={'sekar@krona.co.id\nDimas Pratama <dimas@krona.co.id>'} />
+        </label>
+      )}
       <div className="row2">
         <label className="fl"><span>Role</span>
           <select value={role} onChange={(e) => setRole(e.target.value as Role)}>
@@ -737,7 +800,9 @@ function InviteModal({ onClose, onDone }: { onClose: () => void; onDone: (l: Lin
           </select>
         </label>
       </div>
-      <p className="pp__hint" style={{ margin: 0 }}>{ROLE_HELP[role]}. Links work for 14 days.</p>
+      <p className="pp__hint" style={{ margin: 0 }}>{ROLE_HELP[role]}.{mode === 'link' ? ' Links work for 14 days.' : ''}</p>
+      {mode === 'account' && <PasswordChoice pw={pw} setPw={setPw} mustChange={mustChange} setMustChange={setMustChange} />}
+      {err && <p className="auth__err">{err}</p>}
     </Modal>
   );
 }
@@ -955,6 +1020,90 @@ function TeamModal({ team, onClose }: { team: Team | null; onClose: () => void }
           ))}
         </div>
       </div>
+    </Modal>
+  );
+}
+
+function PasswordModal({ id, onClose, onDone }: { id: string; onClose: () => void; onDone: (c: Creds) => void }) {
+  const s = useStore();
+  const m = s.members.find((x) => x.id === id);
+  const [pw, setPw] = useState<{ mode: 'generate' | 'type'; value: string }>({ mode: 'generate', value: '' });
+  const [mustChange, setMustChange] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  if (!m) return null;
+  const joined = stateOf(m) === 'joined';
+  const run = async () => {
+    setBusy(true);
+    setErr('');
+    try {
+      const r = await post<{ name: string; email: string; password: string; mustChange: boolean; signInUrl: string }>(`/api/members/${id}/password`, { password: pw.mode === 'type' ? pw.value : undefined, mustChange });
+      await s.resync();
+      onDone({ title: joined ? `New password for ${r.name}` : `${r.name}'s login is ready`, items: [{ name: r.name, email: r.email, password: r.password }], mustChange: r.mustChange, signInUrl: r.signInUrl, failed: [] });
+    } catch (e) {
+      setErr(errMsg(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title={joined ? `Set a new password for ${m.name}` : `Create a login for ${m.name}`}
+      sub={joined ? 'Their current password stops working and they are signed out everywhere.' : `They sign in with ${m.email}. Their tasks and comments stay theirs.`}
+      onClose={onClose}
+      footer={<><button className="btn btn--quiet" onClick={onClose}>Cancel</button><button className="btn btn--primary" disabled={busy || (pw.mode === 'type' && pw.value.length < 10)} onClick={run}>{joined ? 'Set password' : 'Create login'}</button></>}
+    >
+      <PasswordChoice pw={pw} setPw={setPw} mustChange={mustChange} setMustChange={setMustChange} />
+      {err && <p className="auth__err">{err}</p>}
+    </Modal>
+  );
+}
+
+function credMessage(c: { name: string; email: string; password: string }, url: string, mustChange: boolean) {
+  return [
+    `Hi ${c.name.split(' ')[0]}, your K-OS account is ready.`,
+    '',
+    `Sign in: ${url}`,
+    `Email: ${c.email}`,
+    `Password: ${c.password}`,
+    ...(mustChange ? ['', 'You will be asked to choose your own password when you first sign in.'] : []),
+  ].join('\n');
+}
+
+function CredsModal({ data, onClose }: { data: Creds; onClose: () => void }) {
+  const s = useStore();
+  const all = data.items.map((c) => credMessage(c, data.signInUrl, data.mustChange)).join('\n\n---\n\n');
+  return (
+    <Modal
+      wide
+      title={data.title}
+      sub="Send each person their own details, for example on WhatsApp. The password is shown only now: K-OS stores it scrambled and cannot show it again."
+      onClose={onClose}
+      footer={
+        <>
+          {data.items.length > 1 && <button className="btn btn--ghost" onClick={() => copy(all, s.toast, `${data.items.length} logins copied`)}><Copy className="ic" /> Copy all</button>}
+          <button className="btn btn--primary" onClick={onClose}>Done</button>
+        </>
+      }
+    >
+      <div className="creds">
+        {data.items.map((c) => (
+          <div className="cred" key={c.email}>
+            <div className="cred__h"><b>{c.name}</b><button className="btn btn--ghost" onClick={() => copy(credMessage(c, data.signInUrl, data.mustChange), s.toast, `Message for ${c.name.split(' ')[0]} copied`)}><Copy className="ic" /> Copy message</button></div>
+            <dl>
+              <dt>Sign in</dt><dd>{data.signInUrl}</dd>
+              <dt>Email</dt><dd>{c.email}</dd>
+              <dt>Password</dt><dd><code>{c.password}</code></dd>
+            </dl>
+          </div>
+        ))}
+      </div>
+      {data.mustChange && <p className="pp__hint" style={{ margin: 0 }}>They will choose their own password the first time they sign in.</p>}
+      {data.failed.length > 0 && (
+        <div className="links__failed">
+          <b>Not done for {data.failed.length}:</b>
+          <ul>{data.failed.map((f) => <li key={f.name}>{f.name}: {f.message}</li>)}</ul>
+        </div>
+      )}
     </Modal>
   );
 }

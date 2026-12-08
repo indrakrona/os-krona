@@ -555,3 +555,49 @@ test('Google Drive mirrors spaces, folders, lists and files, and keeps deleted t
   assert.ok(g.byName('To-Dos 2027 - Deleted from K-OS'), 'deleted lists stay, renamed');
   assert.ok(g.byName(`KR-${task.key} - Moodboard.png`), 'files inside a deleted list keep their names');
 });
+
+test('admins can create accounts with a password to share', async () => {
+  const r = await owner.post('/api/members/accounts', { name: 'Budi Santoso', email: 'Budi@krona.co.id', role: 'member', title: 'Designer' });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.match(r.body.password, /^[A-Za-z2-9]{4}-[A-Za-z2-9]{4}-[A-Za-z2-9]{4}$/, 'a readable generated password');
+  assert.equal(r.body.mustChange, true);
+  const budi = new Client();
+  assert.equal((await budi.post('/api/auth/login', { email: 'budi@krona.co.id', password: r.body.password })).status, 200);
+  let me = (await budi.get('/api/bootstrap')).body.me;
+  assert.equal(me.mustChangePassword, true);
+  assert.equal(me.title, 'Designer');
+  assert.equal((await budi.post('/api/me/first-password', { password: 'short' })).status, 400);
+  assert.equal((await budi.post('/api/me/first-password', { password: 'my very own password' })).status, 200);
+  me = (await budi.get('/api/bootstrap')).body.me;
+  assert.equal(me.mustChangePassword, false);
+  assert.equal((await budi.post('/api/me/first-password', { password: 'another one please' })).status, 400, 'only once');
+  assert.equal((await new Client().post('/api/auth/login', { email: 'budi@krona.co.id', password: r.body.password })).status, 401, 'the shared password stops working');
+
+  assert.equal((await owner.post('/api/members/accounts', { email: 'budi@krona.co.id' })).status, 400, 'already has an account');
+  assert.equal((await member.post('/api/members/accounts', { email: 'boss@krona.co.id', role: 'owner' })).status, 403, 'admins cannot create owners');
+  assert.equal((await guest.post('/api/members/accounts', { email: 'x@krona.co.id' })).status, 403);
+
+  // Someone added without a login (like the ClickUp import) keeps their record.
+  const inv = await owner.post('/api/members/invite', { email: 'rania@krona.co.id', name: 'Rania' });
+  await owner.del(`/api/members/${inv.body.memberId}/invite`);
+  const typed = await owner.post('/api/members/accounts', { email: 'rania@krona.co.id', password: 'Rania-chosen-123', mustChange: false });
+  assert.equal(typed.body.memberId, inv.body.memberId, 'same person, so their tasks stay theirs');
+  assert.equal(typed.body.password, 'Rania-chosen-123');
+  const rania = new Client();
+  assert.equal((await rania.post('/api/auth/login', { email: 'rania@krona.co.id', password: 'Rania-chosen-123' })).status, 200);
+  assert.equal((await rania.get('/api/bootstrap')).body.me.mustChangePassword, false);
+
+  // Setting a new password signs them out everywhere.
+  const np = await owner.post(`/api/members/${inv.body.memberId}/password`, {});
+  assert.equal(np.status, 200);
+  assert.equal((await rania.get('/api/bootstrap')).status, 401);
+
+  // Bulk: logins for people who have not joined.
+  const a = await owner.post('/api/members/invite', { email: 'a1@krona.co.id' });
+  const b2 = await owner.post('/api/members/invite', { email: 'a2@krona.co.id' });
+  const bulk = await owner.post('/api/members/bulk', { action: 'createLogin', ids: [a.body.memberId, b2.body.memberId, inv.body.memberId] });
+  assert.equal(bulk.body.logins.length, 2);
+  assert.equal(bulk.body.failed[0].message, 'Already has a login');
+  assert.equal((await new Client().post('/api/auth/login', { email: 'a1@krona.co.id', password: bulk.body.logins[0].password })).status, 200);
+  assert.equal((await new Client().get(`/api/invites/${a.body.link.split('/invite/')[1]}`)).status, 410, 'their old invitation link is closed');
+});

@@ -32,6 +32,8 @@ export const members = pgTable(
     lastActiveAt: ts('last_active_at'),
     /** Set when this record was merged into another person; the record stays for history. */
     mergedInto: text('merged_into'),
+    /** Set when an admin chose the password: the person picks their own at first sign-in. */
+    mustChangePassword: boolean('must_change_password').notNull().default(false),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => ({ email: uniqueIndex('members_ws_email').on(t.workspaceId, t.email) }),

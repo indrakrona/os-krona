@@ -178,3 +178,25 @@ export function InviteScreen({ token, onDone }: { token: string; onDone: () => v
     </Shell>
   );
 }
+
+/** After signing in with a password an admin chose: pick your own before using K-OS. */
+export function ChoosePasswordScreen({ name, onDone }: { name: string; onDone: () => void }) {
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const f = useForm(async () => {
+    if (password !== again) throw new Error('The two passwords do not match');
+    await post('/api/me/first-password', { password });
+    onDone();
+  });
+  return (
+    <Shell title={`Welcome, ${name.split(' ')[0]}`} sub="Your account was set up with a temporary password. Choose your own to continue.">
+      <form className="auth__form" onSubmit={f.submit}>
+        <label className="fl"><span>New password, at least 10 characters</span><input type="password" autoFocus autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <label className="fl"><span>Type it again</span><input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} /></label>
+        {f.error && <p className="auth__err" role="alert">{f.error}</p>}
+        <button className="btn btn--primary auth__btn" disabled={f.busy || password.length < 10 || !again}>{f.busy ? 'Saving…' : 'Save and continue'}</button>
+        <button type="button" className="auth__link" onClick={async () => { await post('/api/auth/logout'); location.reload(); }}>Sign out</button>
+      </form>
+    </Shell>
+  );
+}

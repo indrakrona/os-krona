@@ -103,7 +103,7 @@ export class DataService {
     const teamRows = await this.db.select().from(schema.teams).where(eq(schema.teams.workspaceId, ws)).orderBy(asc(schema.teams.name));
     const teamLinks = teamRows.length ? await this.db.select().from(schema.teamMembers).where(inArray(schema.teamMembers.teamId, teamRows.map((t) => t.id))) : [];
     return {
-      me: { ...toMember(me), notifyEmail: me.notifyEmail, notifyDigest: me.notifyDigest },
+      me: { ...toMember(me), notifyEmail: me.notifyEmail, notifyDigest: me.notifyDigest, mustChangePassword: me.mustChangePassword },
       workspace: { id: workspace.id, name: workspace.name, mail: !!config().smtpUrl },
       members: memberRows.filter((m) => !m.mergedInto).map(toMember),
       teams: teamRows.map((t) => ({ id: t.id, name: t.name, color: t.color, memberIds: teamLinks.filter((l) => l.teamId === t.id).map((l) => l.memberId) })),

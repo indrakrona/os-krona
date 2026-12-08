@@ -760,3 +760,13 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .cfiles__file .ic { width: 13px; height: 13px; color: var(--muted); }
 .cfiles__file span { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
 .cfiles__file small { color: var(--muted); }
+
+.creds { display: flex; flex-direction: column; gap: 10px; max-height: 50vh; overflow-y: auto; }
+.cred { border: 1px solid var(--line); border-left: 3px solid var(--coral); padding: 12px 14px; background: var(--bg-2); }
+.cred__h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.cred__h b { font: 700 14px var(--h); }
+.cred dl { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 13.5px; }
+.cred dt { color: var(--muted); font-size: 12.5px; }
+.cred dd { margin: 0; overflow-wrap: anywhere; }
+.cred code { font-size: 15px; font-weight: 700; letter-spacing: 0.03em; background: var(--bg); border: 1px solid var(--line); padding: 2px 8px; }
+.modal .seg { align-self: flex-start; }

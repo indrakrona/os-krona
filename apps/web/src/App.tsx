@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useStore, type Bootstrap } from './store';
 import { SERVER, get } from './lib/api';
 import { connectRealtime } from './lib/realtime';
-import { LoginScreen, SetupScreen, InviteScreen, ResetScreen } from './components/AuthScreens';
+import { LoginScreen, SetupScreen, InviteScreen, ResetScreen, ChoosePasswordScreen } from './components/AuthScreens';
 import { PeopleView } from './components/PeopleView';
 import { ImportView } from './components/ImportView';
 import { DriveView } from './components/DriveView';
@@ -39,22 +39,27 @@ function exists(r: Route) {
   return true;
 }
 
-type Gate = 'loading' | 'setup' | 'login' | 'invite' | 'reset' | 'ready' | 'offline';
+type Gate = 'loading' | 'setup' | 'login' | 'invite' | 'reset' | 'choose' | 'ready' | 'offline';
 
 /** Server mode: decide between first-run setup, an invitation, sign-in, or the app. */
 export function Root() {
   const [gate, setGate] = useState<Gate>(SERVER ? 'loading' : 'ready');
   const [needsCode, setNeedsCode] = useState(false);
+  const [meName, setMeName] = useState('');
   const invite = location.pathname.match(/^\/invite\/([A-Za-z0-9_-]+)/)?.[1];
   const reset = location.pathname.match(/^\/reset\/([A-Za-z0-9_-]+)/)?.[1];
 
   const boot = async () => {
     try {
-      const st = await get<{ needsSetup: boolean; setupCodeRequired?: boolean; member: unknown }>('/api/auth/state');
+      const st = await get<{ needsSetup: boolean; setupCodeRequired?: boolean; member: { name: string; mustChangePassword?: boolean } | null }>('/api/auth/state');
       setNeedsCode(!!st.setupCodeRequired);
       if (st.needsSetup) return setGate('setup');
       if (reset) return setGate('reset');
       if (!st.member) return setGate(invite ? 'invite' : 'login');
+      if (st.member.mustChangePassword) {
+        setMeName(st.member.name);
+        return setGate('choose');
+      }
       if (invite) history.replaceState(null, '', '/');
       useStore.getState().loadBootstrap(await get<Bootstrap>('/api/bootstrap'));
       const task = new URLSearchParams(location.search).get('task');
@@ -85,6 +90,7 @@ export function Root() {
   if (gate === 'invite') return <InviteScreen token={invite!} onDone={boot} />;
   if (gate === 'reset') return <ResetScreen token={reset!} onDone={() => { history.replaceState(null, '', '/'); location.reload(); }} />;
   if (gate === 'login') return <LoginScreen onDone={boot} />;
+  if (gate === 'choose') return <ChoosePasswordScreen name={meName} onDone={() => { setGate('loading'); void boot(); }} />;
   return <App />;
 }
 

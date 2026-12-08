@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { randomInt } from 'crypto';
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { schema, type DB } from '../db';
 import { DB_TOKEN, bad, config, fail, forbidden, notFound, str, type MemberRow } from './base';
@@ -12,7 +13,11 @@ import { LEVELS, MEMBER_COLORS, initialsOf, uid } from '../domain/logic';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const HOUR = 36e5;
-const BULK_ACTIONS = ['invite', 'role', 'deactivate', 'reactivate', 'cancelInvite', 'addToTeam', 'removeFromTeam'] as const;
+const BULK_ACTIONS = ['invite', 'createLogin', 'role', 'deactivate', 'reactivate', 'cancelInvite', 'addToTeam', 'removeFromTeam'] as const;
+const ROLES = ['owner', 'admin', 'member', 'guest'] as const;
+/** No 0/O, 1/l/I: easy to read out or type from a phone. */
+const ALPHABET = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const generatePassword = () => Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')).join('-');
 type BulkAction = (typeof BULK_ACTIONS)[number];
 
 /**
@@ -82,6 +87,68 @@ export class PeopleService {
     return { ok: true };
   }
 
+  /**
+   * Create a ready-to-use account with a password the admin shares. If the email already belongs to someone
+   * who has not joined (for example from the ClickUp import), that person gets the login, so their tasks stay theirs.
+   */
+  async createAccount(me: MemberRow, raw: Record<string, unknown>) {
+    this.access.requireAdmin(me);
+    const email = str(raw.email, 200).trim().toLowerCase();
+    if (!EMAIL.test(email)) throw bad('Enter a valid email address');
+    const role = (ROLES.includes(raw.role as (typeof ROLES)[number]) ? raw.role : 'member') as (typeof ROLES)[number];
+    if (role === 'owner' && me.role !== 'owner') throw forbidden('Only owners can create owners');
+    const [existing] = await this.db.select().from(schema.members).where(and(eq(schema.members.workspaceId, me.workspaceId), eq(schema.members.email, email)));
+    if (existing?.status === 'active') throw bad(`${existing.name} already has an account. Set a new password for them instead.`);
+    if (existing?.mergedInto) throw bad('That email belongs to a record that was merged into someone else.');
+    const name = str(raw.name, 80).trim() || existing?.name || email.split('@')[0];
+    let id = existing?.id;
+    if (!id) {
+      const count = (await this.db.select({ id: schema.members.id }).from(schema.members).where(eq(schema.members.workspaceId, me.workspaceId))).length;
+      id = uid('m-');
+      await this.db.insert(schema.members).values({ id, workspaceId: me.workspaceId, email, name, initials: initialsOf(name), color: MEMBER_COLORS[count % MEMBER_COLORS.length], role, status: 'invited', title: str(raw.title, 80).trim() });
+    } else {
+      if (existing!.role === 'owner' && me.role !== 'owner') throw forbidden('Only owners can change owners');
+      await this.db.update(schema.members).set({ name, initials: initialsOf(name), role, ...('title' in raw ? { title: str(raw.title, 80).trim() } : {}) }).where(eq(schema.members.id, id));
+    }
+    const result = await this.applyPassword(me, id, raw, existing ? `Login created by ${me.name}` : `Account created by ${me.name}`);
+    const teamId = str(raw.teamId, 64);
+    if (teamId) await this.setTeamMember(me, teamId, id, true);
+    this.rt.emitStructure(me.workspaceId);
+    return { memberId: id, name, email, ...result };
+  }
+
+  /** Give someone a new password now, without a link. Signs them out everywhere. */
+  async setPassword(me: MemberRow, id: string, raw: Record<string, unknown>) {
+    const m = await this.person(me, id);
+    this.canManage(me, m);
+    if (m.id === me.id) throw bad('Change your own password from your profile');
+    if (m.status === 'removed') throw bad(`${m.name} is deactivated. Reactivate them first.`);
+    const result = await this.applyPassword(me, id, raw, m.status === 'active' ? 'Password set by an admin' : `Login created by ${me.name}`);
+    this.rt.emitStructure(me.workspaceId);
+    return { memberId: id, name: m.name, email: m.email, ...result };
+  }
+
+  private async applyPassword(me: MemberRow, id: string, raw: Record<string, unknown>, note: string) {
+    const typed = str(raw.password, 200);
+    const password = typed ? this.auth.checkPasswordRules(typed) : generatePassword();
+    const mustChange = raw.mustChange !== false;
+    await this.db.update(schema.members).set({ passwordHash: await this.auth.hashPassword(password), status: 'active', mustChangePassword: mustChange }).where(eq(schema.members.id, id));
+    await this.closeLinks(id);
+    await this.db.delete(schema.sessions).where(eq(schema.sessions.memberId, id));
+    this.rt.disconnectMember(id);
+    await memberEvent(this.db, me.workspaceId, id, me.id, mustChange ? `${note}; they choose their own at first sign-in` : note);
+    return { password, mustChange, signInUrl: config().appUrl };
+  }
+
+  /** First sign-in after an admin chose the password: the person sets their own, no current password needed. */
+  async firstPassword(me: MemberRow, raw: Record<string, unknown>) {
+    if (!me.mustChangePassword) throw bad('Change your password from your profile');
+    const password = this.auth.checkPasswordRules(raw.password);
+    await this.db.update(schema.members).set({ passwordHash: await this.auth.hashPassword(password), mustChangePassword: false }).where(eq(schema.members.id, me.id));
+    await memberEvent(this.db, me.workspaceId, me.id, me.id, 'Chose their own password');
+    return { ok: true };
+  }
+
   async deactivate(me: MemberRow, id: string) {
     await this.ws.remove(me, id);
     await this.closeLinks(id);
@@ -128,6 +195,7 @@ export class PeopleService {
     const done: string[] = [];
     const failed: { id: string; name: string; message: string }[] = [];
     const links: { id: string; name: string; email: string; link: string }[] = [];
+    const logins: { id: string; name: string; email: string; password: string }[] = [];
     for (const id of ids) {
       try {
         const m = await this.person(me, id);
@@ -136,6 +204,11 @@ export class PeopleService {
           if (m.status === 'removed') throw bad('Deactivated. Reactivate them instead.');
           const r = await this.ws.invite(me, { email: m.email, name: m.name, role: m.role });
           links.push({ id, name: m.name, email: m.email, link: r.link });
+        } else if (action === 'createLogin') {
+          if (m.status === 'active') throw bad('Already has a login');
+          if (m.status === 'removed') throw bad('Deactivated. Reactivate them first.');
+          const r = await this.setPassword(me, id, { mustChange: raw.mustChange !== false });
+          logins.push({ id, name: m.name, email: m.email, password: r.password });
         } else if (action === 'role') await this.ws.setRole(me, id, raw.role);
         else if (action === 'deactivate') {
           if (m.status === 'removed') throw bad('Already deactivated');
@@ -153,7 +226,7 @@ export class PeopleService {
       }
     }
     this.rt.emitStructure(me.workspaceId);
-    return { done, failed, links };
+    return { done, failed, links, logins, signInUrl: config().appUrl, mustChange: raw.mustChange !== false };
   }
 
   /**

@@ -61,7 +61,7 @@ export class AuthController {
   @Get('auth/state')
   async state(@Req() req: Request) {
     const m = await this.auth.memberFromToken(req.cookies?.kos_session);
-    return { needsSetup: await this.ws.needsSetup(), setupCodeRequired: !!process.env.SETUP_CODE, member: m ? toMember(m) : null };
+    return { needsSetup: await this.ws.needsSetup(), setupCodeRequired: !!process.env.SETUP_CODE, member: m ? { ...toMember(m), mustChangePassword: m.mustChangePassword } : null };
   }
 
   @Public()
@@ -132,6 +132,23 @@ export class WorkspaceController {
   @Post('members/invite')
   invite(@Me() me: MemberRow, @Body() b: B) {
     return this.ws.invite(me, b);
+  }
+
+  @Post('members/accounts')
+  createAccount(@Me() me: MemberRow, @Body() b: B) {
+    return this.people.createAccount(me, b);
+  }
+
+  @Post('members/:id/password')
+  @HttpCode(200)
+  setPassword(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) {
+    return this.people.setPassword(me, id, b);
+  }
+
+  @Post('me/first-password')
+  @HttpCode(200)
+  firstPassword(@Me() me: MemberRow, @Body() b: B) {
+    return this.people.firstPassword(me, b);
   }
 
   @Post('members/bulk')
