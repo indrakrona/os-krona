@@ -1,0 +1,149 @@
+// Domain types shared with apps/web/src/types.ts. Keep the two files identical (npm run check:types at the repo root).
+export type StatusGroup = 'notstarted' | 'active' | 'done' | 'closed';
+
+export interface Status {
+  id: string;
+  name: string;
+  color: string;
+  group: StatusGroup;
+}
+
+export type Priority = 'urgent' | 'high' | 'normal' | 'low' | null;
+export type Role = 'owner' | 'admin' | 'member' | 'guest';
+
+export interface Member {
+  id: string;
+  name: string;
+  initials: string;
+  color: string;
+  role: Role;
+  email?: string;
+  status?: 'active' | 'invited' | 'removed';
+}
+
+export interface Space {
+  id: string;
+  name: string;
+  color: string;
+  statuses: Status[];
+  isPrivate?: boolean;
+  position: number;
+}
+
+export interface Folder {
+  id: string;
+  spaceId: string;
+  name: string;
+  statuses?: Status[];
+  isPrivate?: boolean;
+  position: number;
+}
+
+export type FieldType = 'text' | 'number' | 'money' | 'dropdown' | 'date' | 'checkbox' | 'url';
+
+export interface FieldOption {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface FieldDef {
+  id: string;
+  name: string;
+  type: FieldType;
+  options?: FieldOption[];
+}
+
+export interface List {
+  id: string;
+  spaceId: string;
+  folderId: string | null;
+  name: string;
+  statuses?: Status[];
+  fields: FieldDef[];
+  isPrivate?: boolean;
+  position: number;
+}
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface Comment {
+  id: string;
+  authorId: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface Activity {
+  id: string;
+  actorId: string;
+  at: string;
+  text: string;
+}
+
+export type FieldValue = string | number | boolean | null;
+
+export interface Task {
+  id: string;
+  key: number;
+  listId: string;
+  parentId: string | null;
+  name: string;
+  description: string;
+  statusId: string;
+  assignees: string[];
+  watchers: string[];
+  priority: Priority;
+  startDate: string | null;
+  dueDate: string | null;
+  tags: string[];
+  fields: Record<string, FieldValue>;
+  checklist: ChecklistItem[];
+  comments: Comment[];
+  activity: Activity[];
+  position: number;
+  createdAt: string;
+  createdBy: string;
+}
+
+export interface Notice {
+  id: string;
+  taskId: string;
+  actorId: string;
+  text: string;
+  at: string;
+  read: boolean;
+}
+
+export type ViewKind = 'list' | 'board' | 'calendar';
+export type GroupBy = 'status' | 'assignee' | 'priority' | 'none';
+
+export type Route =
+  | { kind: 'home' }
+  | { kind: 'inbox' }
+  | { kind: 'everything' }
+  | { kind: 'people' }
+  | { kind: 'import' }
+  | { kind: 'space'; id: string }
+  | { kind: 'folder'; id: string }
+  | { kind: 'list'; id: string };
+
+export interface Filters {
+  assignees: string[];
+  priorities: Exclude<Priority, null>[];
+  statusGroups: StatusGroup[];
+  text: string;
+}
+
+export type Level = 'view' | 'comment' | 'edit' | 'full';
+
+export interface Grant {
+  locationType: 'space' | 'folder' | 'list';
+  locationId: string;
+  memberId: string;
+  level: Level;
+}

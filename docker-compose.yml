@@ -1,0 +1,43 @@
+# Production on one server: PostgreSQL, K-OS, and Caddy for HTTPS.
+# 1. Copy .env.example to .env and fill it in.  2. Point your domain's DNS at this server.  3. docker compose up -d
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kos
+      POSTGRES_USER: kos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kos"]
+      interval: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://kos:${POSTGRES_PASSWORD}@db:5432/kos
+      APP_URL: https://${DOMAIN:?set DOMAIN in .env}
+      APP_TZ: ${APP_TZ:-Asia/Jakarta}
+      DIGEST_HOUR: ${DIGEST_HOUR:-8}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-K-OS <no-reply@krona.co.id>}
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443"]
+    command: caddy reverse-proxy --from ${DOMAIN} --to app:3000
+    volumes:
+      - caddydata:/data
+
+volumes:
+  pgdata:
+  caddydata:

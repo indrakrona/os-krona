@@ -1,0 +1,16 @@
+{
+  "name": "k-os",
+  "private": true,
+  "version": "0.2.0",
+  "description": "K-OS by Krona: project management for the Krona team",
+  "scripts": {
+    "install:all": "npm --prefix apps/web install && npm --prefix apps/api install",
+    "build": "npm --prefix apps/web run build:server && npm --prefix apps/api run build",
+    "build:demo": "npm --prefix apps/web run build",
+    "start": "npm --prefix apps/api start",
+    "test": "npm run check:types && npm --prefix apps/api test",
+    "check:types": "cmp apps/web/src/types.ts apps/api/src/domain/types.ts && echo 'Shared types match'",
+    "dev:api": "npm --prefix apps/api run dev",
+    "dev:web": "npm --prefix apps/web run dev:server"
+  }
+}

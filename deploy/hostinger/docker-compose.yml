@@ -1,0 +1,70 @@
+# K-OS on the Hostinger VPS (Docker Manager + the existing Traefik project).
+# Build first with deploy/hostinger/builder.yml (project "k-os-builder"), then deploy this as project "k-os".
+# To ship a new version: run k-os-builder again, then change DEPLOY_REV so the app container is recreated.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  app:
+    logging: *logging
+    image: k-os:${IMAGE_TAG:-main}
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://kos:${POSTGRES_PASSWORD}@db:5432/kos
+      APP_URL: https://${DOMAIN}
+      APP_TZ: Asia/Jakarta
+      DIGEST_HOUR: ${DIGEST_HOUR:-8}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-K-OS <no-reply@krona.co.id>}
+      SETUP_CODE: ${SETUP_CODE:-}
+      DEPLOY_REV: ${DEPLOY_REV:-0}
+      TZ: Asia/Jakarta
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.kos.rule: Host(`${DOMAIN}`) || Host(`${ALT_DOMAIN:-k-os.31-97-67-61.sslip.io}`)
+      traefik.http.routers.kos.entrypoints: websecure
+      traefik.http.routers.kos.tls.certresolver: letsencrypt
+      traefik.http.routers.kos.service: kos
+      traefik.http.services.kos.loadbalancer.server.port: "3000"
+
+  db:
+    logging: *logging
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kos
+      POSTGRES_USER: kos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: Asia/Jakarta
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40", "-c", "work_mem=4MB"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kos -d kos"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backup:
+    logging: *logging
+    image: postgres:16
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TZ: Asia/Jakarta
+    volumes:
+      - ./backups:/backups
+    entrypoint: >
+      sh -c "sleep 120; while true; do
+               pg_dump -h db -U kos kos | gzip > /backups/kos-$$(date +%F).sql.gz;
+               find /backups -name 'kos-*.sql.gz' -mtime +14 -delete;
+               sleep 86400; done"
+
+volumes:
+  pgdata:

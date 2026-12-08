@@ -1,0 +1,179 @@
+import { pgTable, text, integer, boolean, jsonb, doublePrecision, timestamp, index, uniqueIndex } from 'drizzle-orm/pg-core';
+import type { ChecklistItem, FieldDef, FieldValue, Status } from '../domain/types';
+
+const ts = (n: string) => timestamp(n, { withTimezone: true, mode: 'string' });
+
+export const workspaces = pgTable('workspaces', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  nextKey: integer('next_key').notNull().default(1001),
+  lastDigestOn: text('last_digest_on'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const members = pgTable(
+  'members',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    email: text('email').notNull(),
+    name: text('name').notNull(),
+    initials: text('initials').notNull(),
+    color: text('color').notNull(),
+    role: text('role').notNull().$type<'owner' | 'admin' | 'member' | 'guest'>(),
+    status: text('status').notNull().default('active').$type<'active' | 'invited' | 'removed'>(),
+    passwordHash: text('password_hash'),
+    notifyEmail: boolean('notify_email').notNull().default(true),
+    notifyDigest: boolean('notify_digest').notNull().default(true),
+    externalId: text('external_id'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => ({ email: uniqueIndex('members_ws_email').on(t.workspaceId, t.email) }),
+);
+
+export const sessions = pgTable('sessions', {
+  tokenHash: text('token_hash').primaryKey(),
+  memberId: text('member_id').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const invitations = pgTable('invitations', {
+  tokenHash: text('token_hash').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  memberId: text('member_id').notNull(),
+  invitedBy: text('invited_by').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  acceptedAt: ts('accepted_at'),
+});
+
+export const spaces = pgTable('spaces', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  name: text('name').notNull(),
+  color: text('color').notNull(),
+  statuses: jsonb('statuses').notNull().$type<Status[]>(),
+  isPrivate: boolean('is_private').notNull().default(false),
+  position: doublePrecision('position').notNull().default(0),
+  externalId: text('external_id'),
+});
+
+export const folders = pgTable('folders', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  spaceId: text('space_id').notNull(),
+  name: text('name').notNull(),
+  statuses: jsonb('statuses').$type<Status[] | null>(),
+  isPrivate: boolean('is_private').notNull().default(false),
+  position: doublePrecision('position').notNull().default(0),
+  externalId: text('external_id'),
+});
+
+export const lists = pgTable(
+  'lists',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    spaceId: text('space_id').notNull(),
+    folderId: text('folder_id'),
+    name: text('name').notNull(),
+    statuses: jsonb('statuses').$type<Status[] | null>(),
+    fields: jsonb('fields').notNull().$type<FieldDef[]>().default([]),
+    isPrivate: boolean('is_private').notNull().default(false),
+    position: doublePrecision('position').notNull().default(0),
+    externalId: text('external_id'),
+  },
+  (t) => ({ space: index('lists_space').on(t.spaceId) }),
+);
+
+export const grants = pgTable('grants', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  locationType: text('location_type').notNull().$type<'space' | 'folder' | 'list'>(),
+  locationId: text('location_id').notNull(),
+  memberId: text('member_id').notNull(),
+  level: text('level').notNull().$type<'view' | 'comment' | 'edit' | 'full'>(),
+});
+
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    key: integer('key').notNull(),
+    listId: text('list_id').notNull(),
+    parentId: text('parent_id'),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    statusId: text('status_id').notNull(),
+    assignees: jsonb('assignees').notNull().$type<string[]>().default([]),
+    watchers: jsonb('watchers').notNull().$type<string[]>().default([]),
+    priority: text('priority').$type<'urgent' | 'high' | 'normal' | 'low' | null>(),
+    startDate: text('start_date'),
+    dueDate: text('due_date'),
+    tags: jsonb('tags').notNull().$type<string[]>().default([]),
+    fields: jsonb('fields').notNull().$type<Record<string, FieldValue>>().default({}),
+    checklist: jsonb('checklist').notNull().$type<ChecklistItem[]>().default([]),
+    position: doublePrecision('position').notNull().default(0),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    createdBy: text('created_by').notNull(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+    deletedAt: ts('deleted_at'),
+    externalId: text('external_id'),
+  },
+  (t) => ({ list: index('tasks_list').on(t.listId), parent: index('tasks_parent').on(t.parentId) }),
+);
+
+export const comments = pgTable(
+  'comments',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    taskId: text('task_id').notNull(),
+    authorId: text('author_id').notNull(),
+    body: text('body').notNull(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    externalId: text('external_id'),
+  },
+  (t) => ({ task: index('comments_task').on(t.taskId) }),
+);
+
+export const activity = pgTable(
+  'activity',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    taskId: text('task_id').notNull(),
+    actorId: text('actor_id').notNull(),
+    text: text('text').notNull(),
+    at: ts('at').notNull().defaultNow(),
+  },
+  (t) => ({ task: index('activity_task').on(t.taskId) }),
+);
+
+export const notices = pgTable(
+  'notices',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    memberId: text('member_id').notNull(),
+    taskId: text('task_id').notNull(),
+    actorId: text('actor_id').notNull(),
+    kind: text('kind').notNull(),
+    text: text('text').notNull(),
+    at: ts('at').notNull().defaultNow(),
+    read: boolean('read').notNull().default(false),
+  },
+  (t) => ({ member: index('notices_member').on(t.memberId) }),
+);
+
+export const importJobs = pgTable('import_jobs', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  status: text('status').notNull().$type<'running' | 'done' | 'failed'>(),
+  counts: jsonb('counts').notNull().$type<Record<string, number>>().default({}),
+  log: jsonb('log').notNull().$type<string[]>().default([]),
+  error: text('error'),
+  startedAt: ts('started_at').notNull().defaultNow(),
+  finishedAt: ts('finished_at'),
+});

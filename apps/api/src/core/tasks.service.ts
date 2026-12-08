@@ -1,0 +1,249 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { schema, type DB } from '../db';
+import { DB_TOKEN, bad, notFound, str, type MemberRow, type TaskRow } from './base';
+import { AccessService, type Ctx } from './access.service';
+import { DataService } from './data.service';
+import { NotifyService } from './notify.service';
+import { RealtimeGateway } from './realtime.gateway';
+import { cleanId, describeChange, mapStatus, statusesForList, uid } from '../domain/logic';
+import type { ChecklistItem, FieldValue, Priority, Task } from '../domain/types';
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const PRIORITIES = ['urgent', 'high', 'normal', 'low'];
+
+type Patch = Partial<Pick<Task, 'name' | 'description' | 'statusId' | 'assignees' | 'priority' | 'startDate' | 'dueDate' | 'tags' | 'fields' | 'checklist' | 'position'>>;
+
+@Injectable()
+export class TasksService {
+  constructor(
+    @Inject(DB_TOKEN) private db: DB,
+    private access: AccessService,
+    private data: DataService,
+    private notify: NotifyService,
+    private rt: RealtimeGateway,
+  ) {}
+
+  private statusSource(ctx: Ctx) {
+    return { spaces: ctx.spaces, folders: ctx.folders, lists: ctx.lists };
+  }
+
+  /** Validate and normalise an incoming patch against the task's list and the workspace. */
+  private async clean(ctx: Ctx, listId: string, raw: Record<string, unknown>): Promise<Patch> {
+    const p: Patch = {};
+    if ('name' in raw) p.name = str(raw.name, 500).replace(/\s+/g, ' ').trim();
+    if ('description' in raw) p.description = str(raw.description, 50_000);
+    if ('statusId' in raw) {
+      const sts = statusesForList(this.statusSource(ctx), listId);
+      if (!sts.some((s) => s.id === raw.statusId)) throw bad('That status does not exist in this list');
+      p.statusId = raw.statusId as string;
+    }
+    if ('assignees' in raw) {
+      const ids = Array.isArray(raw.assignees) ? [...new Set(raw.assignees.filter((x): x is string => typeof x === 'string'))] : [];
+      if (ids.length) {
+        const found = await this.db.select({ id: schema.members.id }).from(schema.members).where(and(eq(schema.members.workspaceId, ctx.me.workspaceId), inArray(schema.members.id, ids)));
+        if (found.length !== ids.length) throw bad('One of those people is not in this workspace');
+      }
+      p.assignees = ids;
+    }
+    if ('priority' in raw) {
+      if (raw.priority !== null && !PRIORITIES.includes(raw.priority as string)) throw bad('Unknown priority');
+      p.priority = raw.priority as Priority;
+    }
+    for (const k of ['startDate', 'dueDate'] as const) {
+      if (k in raw) {
+        if (raw[k] !== null && !(typeof raw[k] === 'string' && DATE.test(raw[k] as string))) throw bad('Dates use the form YYYY-MM-DD');
+        p[k] = raw[k] as string | null;
+      }
+    }
+    if ('tags' in raw) p.tags = Array.isArray(raw.tags) ? [...new Set(raw.tags.map((t) => str(t, 60).trim()).filter(Boolean))].slice(0, 30) : [];
+    if ('fields' in raw && raw.fields && typeof raw.fields === 'object') {
+      const out: Record<string, FieldValue> = {};
+      for (const [k, v] of Object.entries(raw.fields as Record<string, unknown>)) {
+        if (v === null || typeof v === 'boolean' || typeof v === 'number') out[k.slice(0, 64)] = v as FieldValue;
+        else if (typeof v === 'string') out[k.slice(0, 64)] = v.slice(0, 2000);
+      }
+      p.fields = out;
+    }
+    if ('checklist' in raw) {
+      p.checklist = (Array.isArray(raw.checklist) ? raw.checklist : [])
+        .filter((c): c is ChecklistItem => !!c && typeof c === 'object')
+        .slice(0, 200)
+        .map((c) => ({ id: cleanId(c.id, 'c-'), text: str(c.text, 500), done: !!c.done }));
+    }
+    if ('position' in raw && typeof raw.position === 'number' && Number.isFinite(raw.position)) p.position = raw.position;
+    return p;
+  }
+
+  private async members(ws: string) {
+    return this.db.select({ id: schema.members.id, name: schema.members.name }).from(schema.members).where(eq(schema.members.workspaceId, ws));
+  }
+
+  private async log(ws: string, taskId: string, actorId: string, lines: string[]) {
+    if (!lines.length) return;
+    const now = new Date().toISOString();
+    await this.db.insert(schema.activity).values(lines.map((text) => ({ id: uid('a-'), workspaceId: ws, taskId, actorId, text, at: now })));
+  }
+
+  async broadcast(taskId: string) {
+    const t = await this.data.task(taskId);
+    if (t) await this.rt.emitForList((await this.data.taskRow(taskId))!.workspaceId, t.listId, 'task:upsert', t);
+    return t;
+  }
+
+  async create(me: MemberRow, raw: Record<string, unknown>) {
+    const ctx = await this.access.load(me);
+    const listId = str(raw.listId, 64);
+    this.access.require(ctx, 'list', listId, 'edit');
+    let parentId: string | null = null;
+    if (raw.parentId) {
+      const parent = await this.data.taskRow(str(raw.parentId, 64));
+      if (!parent || parent.listId !== listId) throw bad('The parent task is not in this list');
+      parentId = parent.id;
+    }
+    const p = await this.clean(ctx, listId, raw);
+    const sts = statusesForList(this.statusSource(ctx), listId);
+    const [{ key }] = await this.db
+      .update(schema.workspaces)
+      .set({ nextKey: sql`${schema.workspaces.nextKey} + 1` })
+      .where(eq(schema.workspaces.id, me.workspaceId))
+      .returning({ key: sql<number>`${schema.workspaces.nextKey} - 1` });
+    const siblings = await this.db
+      .select({ max: sql<number>`coalesce(max(${schema.tasks.position}), 0)` })
+      .from(schema.tasks)
+      .where(and(eq(schema.tasks.listId, listId), parentId ? eq(schema.tasks.parentId, parentId) : isNull(schema.tasks.parentId)));
+    const id = cleanId(raw.id, 't-');
+    if (await this.data.taskRow(id, true)) throw bad('A task with this id already exists');
+    const assignees = p.assignees ?? [];
+    const row: typeof schema.tasks.$inferInsert = {
+      id,
+      workspaceId: me.workspaceId,
+      key: Number(key),
+      listId,
+      parentId,
+      name: p.name || 'Untitled task',
+      description: p.description ?? '',
+      statusId: p.statusId ?? sts[0].id,
+      assignees,
+      watchers: [...new Set([me.id, ...assignees])],
+      priority: p.priority ?? null,
+      startDate: p.startDate ?? null,
+      dueDate: p.dueDate ?? null,
+      tags: p.tags ?? [],
+      fields: p.fields ?? {},
+      checklist: p.checklist ?? [],
+      position: p.position ?? Number(siblings[0]?.max ?? 0) + 1024,
+      createdBy: me.id,
+    };
+    await this.db.insert(schema.tasks).values(row);
+    await this.log(me.workspaceId, id, me.id, ['created this task']);
+    if (parentId) {
+      await this.log(me.workspaceId, parentId, me.id, [`added subtask "${row.name}"`]);
+      await this.broadcast(parentId);
+    }
+    if (assignees.length) await this.notify.notify({ workspaceId: me.workspaceId, taskId: id, taskName: row.name, actorId: me.id, recipients: assignees, kind: 'assigned', text: 'assigned you' });
+    return this.broadcast(id);
+  }
+
+  async update(me: MemberRow, id: string, raw: Record<string, unknown>) {
+    const row = await this.data.taskRow(id);
+    if (!row || row.workspaceId !== me.workspaceId) throw notFound('Task not found');
+    const ctx = await this.access.load(me);
+    this.access.require(ctx, 'list', row.listId, 'edit');
+    const p = await this.clean(ctx, row.listId, raw);
+    const before = (await this.data.task(id))!;
+    const sts = statusesForList(this.statusSource(ctx), row.listId);
+    const lines = describeChange(before, p, sts, await this.members(me.workspaceId));
+    const watchers = p.assignees ? [...new Set([...row.watchers, ...p.assignees])] : row.watchers;
+    if (p.name === '') delete p.name;
+    await this.db.update(schema.tasks).set({ ...p, watchers, updatedAt: new Date().toISOString() }).where(eq(schema.tasks.id, id));
+    await this.log(me.workspaceId, id, me.id, lines);
+    await this.fanOut(me, row, before, p, sts);
+    return this.broadcast(id);
+  }
+
+  private async fanOut(me: MemberRow, row: TaskRow, before: Task, p: Patch, sts: { id: string; name: string }[]) {
+    const base = { workspaceId: me.workspaceId, taskId: row.id, taskName: p.name || row.name, actorId: me.id };
+    if (p.assignees) {
+      const added = p.assignees.filter((a) => !before.assignees.includes(a));
+      if (added.length) await this.notify.notify({ ...base, recipients: added, kind: 'assigned', text: 'assigned you' });
+    }
+    const watchers = [...new Set([...row.watchers, ...(p.assignees ?? [])])];
+    if (p.statusId && p.statusId !== before.statusId) {
+      await this.notify.notify({ ...base, recipients: watchers, kind: 'status', text: `changed status to ${sts.find((s) => s.id === p.statusId)?.name ?? ''}` });
+    }
+    if (p.dueDate !== undefined && p.dueDate !== before.dueDate) {
+      await this.notify.notify({ ...base, recipients: watchers, kind: 'due', text: p.dueDate ? `moved the due date to ${p.dueDate}` : 'removed the due date' });
+    }
+  }
+
+  async move(me: MemberRow, id: string, listId: string) {
+    const row = await this.data.taskRow(id);
+    if (!row || row.workspaceId !== me.workspaceId) throw notFound('Task not found');
+    const ctx = await this.access.load(me);
+    this.access.require(ctx, 'list', row.listId, 'edit');
+    this.access.require(ctx, 'list', listId, 'edit');
+    if (row.parentId) throw bad('Move the parent task; subtasks move with it');
+    const src = this.statusSource(ctx);
+    const from = statusesForList(src, row.listId);
+    const to = statusesForList(src, listId);
+    const subs = await this.db.select().from(schema.tasks).where(eq(schema.tasks.parentId, id));
+    for (const t of [row, ...subs]) {
+      await this.db.update(schema.tasks).set({ listId, statusId: mapStatus(from.find((s) => s.id === t.statusId), to) }).where(eq(schema.tasks.id, t.id));
+    }
+    const name = ctx.lists.find((l) => l.id === listId)?.name ?? '';
+    await this.log(me.workspaceId, id, me.id, [`moved this to ${name}`]);
+    await this.rt.emitForList(me.workspaceId, row.listId, 'task:remove', { id, subtaskIds: subs.map((s) => s.id) });
+    for (const s of subs) await this.broadcast(s.id);
+    return this.broadcast(id);
+  }
+
+  async remove(me: MemberRow, id: string) {
+    const row = await this.data.taskRow(id);
+    if (!row || row.workspaceId !== me.workspaceId) throw notFound('Task not found');
+    const ctx = await this.access.load(me);
+    this.access.require(ctx, 'list', row.listId, 'full');
+    const now = new Date().toISOString();
+    await this.db.update(schema.tasks).set({ deletedAt: now }).where(or(eq(schema.tasks.id, id), eq(schema.tasks.parentId, id)));
+    await this.rt.emitForList(me.workspaceId, row.listId, 'task:remove', { id });
+    if (row.parentId) await this.broadcast(row.parentId);
+    return { ok: true };
+  }
+
+  async restore(me: MemberRow, id: string) {
+    const row = await this.data.taskRow(id, true);
+    if (!row || row.workspaceId !== me.workspaceId) throw notFound('Task not found');
+    const ctx = await this.access.load(me);
+    this.access.require(ctx, 'list', row.listId, 'full');
+    await this.db.update(schema.tasks).set({ deletedAt: null }).where(or(eq(schema.tasks.id, id), eq(schema.tasks.parentId, id)));
+    await this.log(me.workspaceId, id, me.id, ['restored this task']);
+    const subs = await this.db.select({ id: schema.tasks.id }).from(schema.tasks).where(eq(schema.tasks.parentId, id));
+    for (const s of subs) await this.broadcast(s.id);
+    return this.broadcast(id);
+  }
+
+  async comment(me: MemberRow, id: string, rawBody: unknown) {
+    const row = await this.data.taskRow(id);
+    if (!row || row.workspaceId !== me.workspaceId) throw notFound('Task not found');
+    const ctx = await this.access.load(me);
+    this.access.require(ctx, 'list', row.listId, 'comment');
+    const body = str(rawBody, 20_000).trim();
+    if (!body) throw bad('Write something first');
+    await this.db.insert(schema.comments).values({ id: uid('cm-'), workspaceId: me.workspaceId, taskId: id, authorId: me.id, body });
+    const people = await this.db.select().from(schema.members).where(eq(schema.members.workspaceId, me.workspaceId));
+    const mentioned = people.filter((m) => m.status === 'active' && new RegExp(`@${m.name.split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(body)).map((m) => m.id);
+    // Mentioned people must be able to see the task to be notified.
+    const canSee: string[] = [];
+    for (const mid of mentioned) {
+      const m = people.find((x) => x.id === mid)!;
+      if (this.access.level(await this.access.load(m), 'list', row.listId)) canSee.push(mid);
+    }
+    const watchers = [...new Set([...row.watchers, me.id, ...canSee])];
+    await this.db.update(schema.tasks).set({ watchers }).where(eq(schema.tasks.id, id));
+    const snippet = body.length > 90 ? body.slice(0, 87) + '…' : body;
+    const base = { workspaceId: me.workspaceId, taskId: id, taskName: row.name, actorId: me.id };
+    if (canSee.length) await this.notify.notify({ ...base, recipients: canSee, kind: 'mention', text: `mentioned you: "${snippet}"` });
+    await this.notify.notify({ ...base, recipients: row.watchers.filter((w) => !canSee.includes(w)), kind: 'comment', text: `commented: "${snippet}"` });
+    return this.broadcast(id);
+  }
+}

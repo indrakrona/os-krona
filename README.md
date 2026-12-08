@@ -1,0 +1,91 @@
+# K-OS by Krona.
+
+Krona's own project management app: Spaces, Folders, Lists and Tasks with List, Board and Calendar views, in the Krona. design. Version 0.2 adds the server: sign-in, roles and private spaces, live updates between people, email notifications with a morning digest, and an importer for ClickUp.
+
+| Folder | What it is |
+| --- | --- |
+| `apps/web` | React app. `npm run build` makes the browser-only demo; `npm run build:server` makes the app that talks to the API. |
+| `apps/api` | NestJS API on PostgreSQL, with Socket.IO for live updates. Serves the web app too. |
+
+## Run it on a server (production)
+
+Needs a Linux server with Docker, and a domain such as `os.krona.co.id` pointing at it.
+
+1. Copy `.env.example` to `.env` and fill in `DOMAIN`, a long `POSTGRES_PASSWORD`, and `SMTP_URL` (Brevo SMTP works: `smtps://LOGIN:SMTP_KEY@smtp-relay.brevo.com:465`).
+2. `docker compose up -d --build`
+3. Open `https://<your domain>`. The first visit asks you to create the workspace and the owner account.
+4. Go to **People** and invite the team. Each person gets an email with a link to set their password. If email is not set up yet, copy the link shown on screen and send it yourself.
+5. Go to **Import from ClickUp** to bring your work over (below).
+
+Caddy in the compose file gets and renews the HTTPS certificate automatically. Data lives in the `pgdata` Docker volume.
+
+**Backups.** Run nightly and keep copies off the server:
+
+```bash
+docker compose exec -T db pg_dump -U kos kos | gzip > kos-$(date +%F).sql.gz
+```
+
+Restore with `gunzip -c file.sql.gz | docker compose exec -T db psql -U kos kos`. Test a restore once before rollout.
+
+## Moving from ClickUp
+
+1. In ClickUp: avatar menu, **Settings**, **Apps**, copy your personal API token (starts with `pk_`).
+2. In K-OS: **Import from ClickUp**, paste the token, choose the spaces, start. Leave archives in ClickUp.
+3. What comes over: spaces, folders, lists, each level's statuses, custom fields (dropdown, text, number, money, date, checkbox, link, labels), tasks with subtasks, assignees, watchers, priority, dates, tags, checklists, and comments.
+4. People are matched by email. Anyone not in K-OS yet is added as **invited**, so their assignments survive; invite them from **People**.
+5. Running it again updates what was imported before, without duplicates. Use that for rehearsals and for a final sync on switch-over day.
+6. ClickUp allows about 100 requests a minute on most plans, so a large space can take a while. The screen shows progress.
+
+Private ClickUp spaces come in as private. Grant access with **Share and access** on the space.
+
+For a server-side rehearsal without the browser: `CLICKUP_TOKEN=pk_... node apps/api/dist/importer/cli.js` lists the spaces, then add `--team <id> --space <id>`.
+
+## Who can see what
+
+| Role | Can |
+| --- | --- |
+| Owner | Everything, including changing owners |
+| Admin | Everything except changing owners: people, spaces, imports |
+| Member | Every space, folder and list that is not private, plus private ones shared with them |
+| Guest | Only what is shared with them (for clients) |
+
+Sharing levels per space, folder or list: Can view, Can comment, Can edit, Full access. A grant on a space covers what is inside it unless something inside is private. A private item needs its own grant. Owners and admins always see everything. The server checks every read, write and live update the same way.
+
+## Notifications
+
+- Inbox items, live, when someone assigns you, mentions you with `@Name`, comments on, changes the status of, or moves the due date of a task you watch.
+- Emails right away for assignments and mentions.
+- A morning email at 08:00 Jakarta time with what is due today, what is overdue, and unread updates.
+- Each person turns the emails on or off from the settings button at the bottom of the sidebar.
+
+## Develop
+
+```bash
+npm run install:all
+npm run dev:api        # API on :3000, data in apps/api/data (embedded PGlite, no Postgres needed)
+npm run dev:web        # web on :5173, proxies /api and /socket.io to :3000
+npm test               # API tests (embedded database)
+```
+
+Run the tests against PostgreSQL with `TEST_DATABASE_URL=postgres://... npm --prefix apps/api test`. Change the schema in `apps/api/src/db/schema.ts`, then `npm --prefix apps/api run db:generate` to write a migration. Migrations run automatically on start.
+
+`apps/web/src/types.ts` and `apps/api/src/domain/types.ts` must stay identical; `npm run check:types` checks it.
+
+## Settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | `pglite:./data` | `postgres://…` in production. `pglite:<folder>` or `pglite:memory` for development. |
+| `APP_URL` | `http://localhost:3000` | Public address, used in email links. Use `https://` in production (it also makes cookies secure). |
+| `PORT` | `3000` | |
+| `SMTP_URL` | none | Without it, emails are logged instead of sent. |
+| `MAIL_FROM` | `K-OS <no-reply@krona.co.id>` | |
+| `APP_TZ` / `DIGEST_HOUR` | `Asia/Jakarta` / `8` | When the morning digest goes out. |
+| `WEB_DIR` | `apps/web/dist-server` | The web build the API serves. |
+
+## Changes from the build plan
+
+- **Drizzle instead of Prisma.** Plain SQL migrations, no engine download, and the same code runs on PostgreSQL and on embedded PGlite for development and tests.
+- **Own sessions instead of Better Auth.** Email and password with bcrypt, sessions stored as hashes in the database, invitation links, and login rate limiting. Google sign-in can be added later.
+- **Jobs run inside the API process instead of Redis and BullMQ.** Right for one server and Krona's size. Move to Redis when running more than one API instance.
+- **Task details stored as JSON columns** (assignees, tags, checklist, custom field values). Simple and fast for a team of about 50; normalise them if server-side filtering on custom fields is needed.

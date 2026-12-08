@@ -1,0 +1,8 @@
+# One-shot builder: builds the k-os:main image on this VPS from the public GitHub repo.
+services:
+  build:
+    image: docker:27-cli
+    restart: "no"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    entrypoint: ["sh", "-c", "docker build --pull=false -t k-os:main https://github.com/indrakrona/os-krona.git#main && echo KOS-BUILD-OK && docker image inspect k-os:main --format 'IMAGE {{.Id}} {{.Created}}' || echo KOS-BUILD-FAILED"]

@@ -1,0 +1,71 @@
+import 'reflect-metadata';
+import { existsSync } from 'fs';
+import { join } from 'path';
+import { Module, type DynamicModule } from '@nestjs/common';
+import { APP_GUARD, NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import cookieParser from 'cookie-parser';
+import express from 'express';
+import { createDb, type DB } from './db';
+import { DB_TOKEN } from './core/base';
+import { AccessService } from './core/access.service';
+import { AuthGuard, AuthService } from './core/auth.service';
+import { MailService } from './core/mail.service';
+import { RealtimeGateway } from './core/realtime.gateway';
+import { DataService } from './core/data.service';
+import { NotifyService } from './core/notify.service';
+import { TasksService } from './core/tasks.service';
+import { StructureService } from './core/structure.service';
+import { WorkspaceService } from './core/workspace.service';
+import { DigestService } from './core/digest.service';
+import { ImportService } from './importer/import.service';
+import { AuthController, ImportController, StructureController, TasksController, WorkspaceController } from './controllers';
+
+@Module({})
+class AppModule {
+  static with(db: DB): DynamicModule {
+    return {
+      module: AppModule,
+      controllers: [AuthController, WorkspaceController, StructureController, TasksController, ImportController],
+      providers: [
+        { provide: DB_TOKEN, useFactory: () => db },
+        { provide: APP_GUARD, useClass: AuthGuard },
+        AccessService,
+        AuthService,
+        MailService,
+        RealtimeGateway,
+        DataService,
+        NotifyService,
+        TasksService,
+        StructureService,
+        WorkspaceService,
+        DigestService,
+        ImportService,
+      ],
+    };
+  }
+}
+
+/** Build the app. The web build in WEB_DIR (default ../web/dist) is served from the same origin. */
+export async function createApp(opts: { databaseUrl?: string; logger?: boolean } = {}) {
+  const { db, close } = await createDb(opts.databaseUrl);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db), { logger: opts.logger === false ? false : ['log', 'warn', 'error'] });
+  app.use(cookieParser());
+  app.set('trust proxy', 1);
+  app.use((_req: express.Request, res: express.Response, next: express.NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    next();
+  });
+  const webDir = process.env.WEB_DIR ?? join(__dirname, '..', '..', 'web', 'dist-server');
+  if (existsSync(webDir)) {
+    app.use(express.static(webDir, { index: false, maxAge: '1h' }));
+    app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api') || req.path.startsWith('/socket.io')) return next();
+      res.sendFile(join(webDir, 'index.html'));
+    });
+  }
+  app.enableShutdownHooks();
+  return { app, db, close };
+}

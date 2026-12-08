@@ -1,0 +1,72 @@
+import type { Fetch } from '../importer/clickup';
+
+/** A tiny stand-in for the ClickUp API v2, shaped like its real responses. */
+export function fakeClickUp(): Fetch {
+  const due = String(Date.UTC(2026, 11, 20, 5)); // noon in Jakarta on 20 Dec 2026
+  const routes: Record<string, unknown> = {
+    '/team': {
+      teams: [
+        {
+          id: '900',
+          name: 'Krona Workspace',
+          members: [
+            { user: { id: 11, username: 'Sekar', email: 'Sekar@krona.co.id', role: 3 } },
+            { user: { id: 12, username: 'Dimas Pratama', email: 'dimas@krona.co.id', role: 3 } },
+          ],
+        },
+      ],
+    },
+    '/team/900/space?archived=false': {
+      spaces: [
+        { id: 's1', name: 'CLIENTS', private: false, statuses: [{ status: 'to do', type: 'open', orderindex: 0, color: '#d3d3d3' }, { status: 'in progress', type: 'custom', orderindex: 1, color: '#4194f6' }, { status: 'complete', type: 'closed', orderindex: 2, color: '#6bc950' }] },
+        { id: 's2', name: 'ARCHIVES / PAST CLIENTS', private: false, statuses: [] },
+      ],
+    },
+    '/space/s1/folder?archived=false': { folders: [{ id: 'f1', name: 'Hanwa', orderindex: 0, override_statuses: false, lists: [{ id: 'L1', name: 'Content Calendar (CU)', orderindex: 0 }] }] },
+    '/space/s1/list?archived=false': { lists: [{ id: 'L2', name: 'Ops (CU)', orderindex: 1 }] },
+    '/list/L1': { id: 'L1', name: 'Content Calendar (CU)', override_statuses: true, statuses: [{ status: 'Open', type: 'open', orderindex: 0, color: '#d3d3d3' }, { status: 'designing', type: 'custom', orderindex: 1, color: '#a875ff' }, { status: 'complete', type: 'closed', orderindex: 2, color: '#6bc950' }] },
+    '/list/L2': { id: 'L2', name: 'Ops (CU)', override_statuses: false },
+    '/list/L1/field': { fields: [{ id: 'cf1', name: 'Channel', type: 'drop_down', type_config: { options: [{ id: 'op1', name: 'Instagram', orderindex: 0, color: '#7b5cd6' }, { id: 'op2', name: 'TikTok', orderindex: 1, color: '#16171d' }] } }] },
+    '/list/L2/field': { fields: [] },
+    '/list/L1/task?archived=false&subtasks=true&include_closed=true&page=0': {
+      last_page: true,
+      tasks: [
+        { id: 'T2', name: 'Storyboard', parent: 'T1', status: { status: 'open', type: 'open' }, orderindex: '2', assignees: [], custom_fields: [] },
+        {
+          id: 'T1',
+          custom_id: 'KRN-12',
+          name: 'Hanwa launch reel',
+          text_content: 'Hook in 2 seconds',
+          parent: null,
+          status: { status: 'designing', type: 'custom' },
+          orderindex: '1',
+          date_created: String(Date.UTC(2026, 10, 1)),
+          creator: { id: 12, email: 'dimas@krona.co.id' },
+          assignees: [{ id: 11, email: 'sekar@krona.co.id' }],
+          watchers: [{ id: 12, email: 'dimas@krona.co.id' }],
+          priority: { priority: 'high' },
+          due_date: due,
+          start_date: null,
+          tags: [{ name: 'launch' }],
+          custom_fields: [{ id: 'cf1', value: 1 }],
+          checklists: [{ name: 'Checklist', items: [{ name: 'Script', resolved: true }, { name: 'Edit', resolved: false }] }],
+        },
+      ],
+    },
+    '/list/L2/task?archived=false&subtasks=true&include_closed=true&page=0': {
+      last_page: true,
+      tasks: [{ id: 'T3', name: 'Renew licences', parent: null, status: { status: 'complete', type: 'closed' }, assignees: [{ id: 12, email: 'dimas@krona.co.id' }], custom_fields: [] }],
+    },
+    '/task/T1/comment': { comments: [{ id: 'c1', comment_text: 'Client wants a faster cut', user: { id: 12, email: 'dimas@krona.co.id' }, date: String(Date.UTC(2026, 10, 2)) }] },
+    '/task/T2/comment': { comments: [] },
+    '/task/T3/comment': { comments: [] },
+  };
+  return async (url, init) => {
+    const path = url.replace('https://api.clickup.com/api/v2', '');
+    const auth = init?.headers?.Authorization;
+    const headers = { get: () => null };
+    if (auth !== 'pk_test_123') return { ok: false, status: 401, headers, json: async () => ({}) };
+    if (!(path in routes)) return { ok: false, status: 404, headers, json: async () => ({ err: path }) };
+    return { ok: true, status: 200, headers, json: async () => JSON.parse(JSON.stringify(routes[path])) };
+  };
+}

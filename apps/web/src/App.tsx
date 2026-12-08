@@ -1,0 +1,147 @@
+import { useEffect, useState } from 'react';
+import { useStore, type Bootstrap } from './store';
+import { SERVER, get } from './lib/api';
+import { connectRealtime } from './lib/realtime';
+import { LoginScreen, SetupScreen, InviteScreen } from './components/AuthScreens';
+import { PeopleView } from './components/PeopleView';
+import { ImportView } from './components/ImportView';
+import type { Route } from './types';
+import { Sidebar } from './components/Sidebar';
+import { LocationView } from './components/LocationView';
+import { HomeView } from './components/HomeView';
+import { InboxView } from './components/InboxView';
+import { TaskPanel } from './components/TaskPanel';
+import { SearchPalette } from './components/SearchPalette';
+import { Dialogs } from './components/Dialogs';
+
+function routeToHash(r: Route): string {
+  return 'id' in r ? `${r.kind}-${r.id}` : r.kind;
+}
+
+function hashToRoute(h: string): Route | null {
+  const v = h.replace(/^#/, '');
+  if (!v) return null;
+  if (v === 'home' || v === 'inbox' || v === 'everything' || v === 'people' || v === 'import') return { kind: v };
+  const i = v.indexOf('-');
+  if (i < 0) return null;
+  const kind = v.slice(0, i);
+  const id = v.slice(i + 1);
+  if (kind === 'space' || kind === 'folder' || kind === 'list') return { kind, id };
+  return null;
+}
+
+function exists(r: Route) {
+  const s = useStore.getState();
+  if (r.kind === 'list') return s.lists.some((l) => l.id === r.id);
+  if (r.kind === 'folder') return s.folders.some((l) => l.id === r.id);
+  if (r.kind === 'space') return s.spaces.some((l) => l.id === r.id);
+  return true;
+}
+
+type Gate = 'loading' | 'setup' | 'login' | 'invite' | 'ready' | 'offline';
+
+/** Server mode: decide between first-run setup, an invitation, sign-in, or the app. */
+export function Root() {
+  const [gate, setGate] = useState<Gate>(SERVER ? 'loading' : 'ready');
+  const [needsCode, setNeedsCode] = useState(false);
+  const invite = location.pathname.match(/^\/invite\/([A-Za-z0-9_-]+)/)?.[1];
+
+  const boot = async () => {
+    try {
+      const st = await get<{ needsSetup: boolean; setupCodeRequired?: boolean; member: unknown }>('/api/auth/state');
+      setNeedsCode(!!st.setupCodeRequired);
+      if (st.needsSetup) return setGate('setup');
+      if (!st.member) return setGate(invite ? 'invite' : 'login');
+      if (invite) history.replaceState(null, '', '/');
+      useStore.getState().loadBootstrap(await get<Bootstrap>('/api/bootstrap'));
+      const task = new URLSearchParams(location.search).get('task');
+      if (task) {
+        useStore.getState().openTask(task);
+        history.replaceState(null, '', location.pathname + location.hash);
+      }
+      connectRealtime();
+      setGate('ready');
+    } catch {
+      setGate('offline');
+    }
+  };
+
+  useEffect(() => {
+    if (SERVER) void boot();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (gate === 'loading') return <div className="boot">Krona.</div>;
+  if (gate === 'offline')
+    return (
+      <div className="boot boot--msg">
+        <p>K-OS cannot reach its server right now.</p>
+        <button className="btn btn--primary" onClick={() => { setGate('loading'); void boot(); }}>Try again</button>
+      </div>
+    );
+  if (gate === 'setup') return <SetupScreen onDone={boot} needsCode={needsCode} />;
+  if (gate === 'invite') return <InviteScreen token={invite!} onDone={boot} />;
+  if (gate === 'login') return <LoginScreen onDone={boot} />;
+  return <App />;
+}
+
+export function App() {
+  const route = useStore((s) => s.route);
+  const searchOpen = useStore((s) => s.searchOpen);
+  const toasts = useStore((s) => s.toasts);
+  const dismiss = useStore((s) => s.dismissToast);
+
+  // Hash routing: read on load and on hashchange, write when the route changes.
+  useEffect(() => {
+    const apply = () => {
+      const r = hashToRoute(location.hash);
+      if (r && exists(r)) useStore.setState({ route: r });
+    };
+    apply();
+    window.addEventListener('hashchange', apply);
+    return () => window.removeEventListener('hashchange', apply);
+  }, []);
+  useEffect(() => {
+    const h = routeToHash(route);
+    if (location.hash.replace(/^#/, '') !== h) {
+      try {
+        history.replaceState(null, '', '#' + h);
+      } catch {
+        /* sandboxed: ignore */
+      }
+    }
+  }, [route]);
+
+  // Keyboard: Cmd/Ctrl+K opens search.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        useStore.getState().setSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+
+  return (
+    <div className="app">
+      <Sidebar />
+      <main className="main">
+        {route.kind === 'home' ? <HomeView /> : route.kind === 'inbox' ? <InboxView /> : route.kind === 'people' ? <PeopleView /> : route.kind === 'import' ? <ImportView /> : <LocationView route={route} />}
+      </main>
+      <TaskPanel />
+      {searchOpen && <SearchPalette />}
+      <Dialogs />
+      <div className="toasts" aria-live="polite">
+        {toasts.map((t) => (
+          <div className="toast" key={t.id}>
+            {t.text}
+            {t.undo && (
+              <button onClick={() => { t.undo!(); dismiss(t.id); }}>Undo</button>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
