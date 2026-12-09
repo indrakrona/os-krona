@@ -13,7 +13,7 @@ import type { ChecklistItem, FieldValue, Priority, Task } from '../domain/types'
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const PRIORITIES = ['urgent', 'high', 'normal', 'low'];
 
-type Patch = Partial<Pick<Task, 'name' | 'description' | 'statusId' | 'assignees' | 'priority' | 'startDate' | 'dueDate' | 'tags' | 'fields' | 'checklist' | 'position'>>;
+type Patch = Partial<Pick<Task, 'name' | 'description' | 'statusId' | 'assignees' | 'priority' | 'startDate' | 'dueDate' | 'tags' | 'fields' | 'checklist' | 'position' | 'waitingOn'>>;
 
 @Injectable()
 export class TasksService {
@@ -74,6 +74,14 @@ export class TasksService {
         .map((c) => ({ id: cleanId(c.id, 'c-'), text: str(c.text, 500), done: !!c.done }));
     }
     if ('position' in raw && typeof raw.position === 'number' && Number.isFinite(raw.position)) p.position = raw.position;
+    if ('waitingOn' in raw) {
+      const ids = Array.isArray(raw.waitingOn) ? [...new Set(raw.waitingOn.filter((x): x is string => typeof x === 'string'))].slice(0, 50) : [];
+      if (ids.length) {
+        const found = await this.db.select({ id: schema.tasks.id }).from(schema.tasks).where(and(eq(schema.tasks.workspaceId, ctx.me.workspaceId), inArray(schema.tasks.id, ids), isNull(schema.tasks.deletedAt)));
+        if (found.length !== ids.length) throw bad('One of those tasks no longer exists');
+      }
+      p.waitingOn = ids;
+    }
     return p;
   }
 
@@ -154,8 +162,30 @@ export class TasksService {
     this.access.require(ctx, 'list', row.listId, 'edit');
     const p = await this.clean(ctx, row.listId, raw);
     const before = (await this.data.task(id))!;
+    let depLines: string[] = [];
+    if (p.waitingOn) {
+      if (p.waitingOn.includes(id)) throw bad('A task cannot wait on itself');
+      // Refuse loops: nothing this task would wait on may (indirectly) wait on this task.
+      const all = await this.db.select({ id: schema.tasks.id, key: schema.tasks.key, name: schema.tasks.name, waitingOn: schema.tasks.waitingOn }).from(schema.tasks).where(and(eq(schema.tasks.workspaceId, me.workspaceId), isNull(schema.tasks.deletedAt)));
+      const next = new Map(all.map((t) => [t.id, t.waitingOn ?? []]));
+      const seen = new Set<string>();
+      const stack = [...p.waitingOn];
+      while (stack.length) {
+        const cur = stack.pop()!;
+        if (cur === id) throw bad('That would make a loop: those tasks already wait on this one');
+        if (seen.has(cur)) continue;
+        seen.add(cur);
+        stack.push(...(next.get(cur) ?? []));
+      }
+      const label = (tid: string) => {
+        const t = all.find((x) => x.id === tid);
+        return t ? `KR-${t.key} ${t.name}` : 'a task';
+      };
+      const old = before.waitingOn ?? [];
+      depLines = [...p.waitingOn.filter((x) => !old.includes(x)).map((x) => `now waits on ${label(x)}`), ...old.filter((x) => !p.waitingOn!.includes(x)).map((x) => `no longer waits on ${label(x)}`)];
+    }
     const sts = statusesForList(this.statusSource(ctx), row.listId);
-    const lines = describeChange(before, p, sts, await this.members(me.workspaceId));
+    const lines = [...describeChange(before, p, sts, await this.members(me.workspaceId)), ...depLines];
     const watchers = p.assignees ? [...new Set([...row.watchers, ...p.assignees])] : row.watchers;
     if (p.name === '') delete p.name;
     await this.db.update(schema.tasks).set({ ...p, watchers, updatedAt: new Date().toISOString() }).where(eq(schema.tasks.id, id));

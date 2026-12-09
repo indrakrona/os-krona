@@ -258,7 +258,7 @@ const createBody = (t: Task) => ({
   position: t.position,
 });
 
-const SERVER_FIELDS = ['name', 'description', 'statusId', 'assignees', 'priority', 'startDate', 'dueDate', 'tags', 'fields', 'checklist', 'position'] as const;
+const SERVER_FIELDS = ['name', 'description', 'statusId', 'assignees', 'priority', 'startDate', 'dueDate', 'tags', 'fields', 'checklist', 'position', 'waitingOn'] as const;
 
 export const useStore = create<Store>()(
   persist(

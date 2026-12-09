@@ -55,6 +55,7 @@ export class DataService {
       assignees: r.assignees,
       watchers: r.watchers,
       priority: r.priority,
+      waitingOn: r.waitingOn ?? [],
       startDate: r.startDate,
       dueDate: r.dueDate,
       tags: r.tags,

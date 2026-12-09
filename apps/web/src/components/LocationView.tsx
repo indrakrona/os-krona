@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ArrowUpDown, CalendarDays, Columns3, Filter, Layers3, List as ListIcon, Menu, MoreHorizontal, Plus, Search, Star, Eye } from 'lucide-react';
+import { ArrowUpDown, CalendarDays, Columns3, Filter, Layers3, List as ListIcon, Menu, MoreHorizontal, Plus, Search, Star, Eye, GanttChart } from 'lucide-react';
 import { useStore, statusesForList, levelOf, can } from '../store';
 import { SERVER } from '../lib/api';
 import { useDialog } from './Dialogs';
@@ -9,6 +9,7 @@ import { GROUP_LABEL, GROUP_ORDER, PRIORITIES, listIdsInScope, matchesFilters, s
 import { ListView } from './views/ListView';
 import { BoardView } from './views/BoardView';
 import { CalendarView } from './views/CalendarView';
+import { GanttView } from './views/GanttView';
 import { cx } from '../lib/util';
 
 export function useScope(route: Route) {
@@ -104,6 +105,7 @@ export function LocationView({ route }: { route: Route }) {
     { id: 'list', label: 'List', icon: <ListIcon className="ic" /> },
     { id: 'board', label: 'Board', icon: <Columns3 className="ic" /> },
     { id: 'calendar', label: 'Calendar', icon: <CalendarDays className="ic" /> },
+    { id: 'gantt', label: 'Gantt', icon: <GanttChart className="ic" /> },
   ];
 
   return (
@@ -184,6 +186,8 @@ export function LocationView({ route }: { route: Route }) {
           <ListView route={route} scope={sc} />
         ) : sc.view === 'board' ? (
           <BoardView scope={sc} />
+        ) : sc.view === 'gantt' ? (
+          <GanttView scope={sc} />
         ) : (
           <CalendarView scope={sc} />
         )}

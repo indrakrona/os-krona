@@ -770,3 +770,79 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .cred dd { margin: 0; overflow-wrap: anywhere; }
 .cred code { font-size: 15px; font-weight: 700; letter-spacing: 0.03em; background: var(--bg); border: 1px solid var(--line); padding: 2px 8px; }
 .modal .seg { align-self: flex-start; }
+
+/* dependencies */
+.deps { display: flex; flex-direction: column; gap: 8px; }
+.deps__row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: start; font-size: 13px; }
+.deps__label { color: var(--muted); font: 600 12.5px var(--h); padding-top: 5px; }
+.deps__chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 28px; }
+.dep { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 4px 0 8px; border: 1px solid var(--line); background: var(--bg); }
+.dep > i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dep__name { border: 0; background: none; padding: 0; font: 600 12.5px var(--b); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; cursor: pointer; }
+.dep__name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.dep__x { border: 0; background: none; padding: 3px; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.dep__x:hover { color: var(--coral-d); }
+.dep__x .ic { width: 13px; height: 13px; }
+
+/* gantt */
+.gt-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; --gt-weekend: color-mix(in srgb, var(--text) 3.5%, transparent); --gt-link: #8a8d91; }
+.gt-bar { display: flex; align-items: center; gap: 10px; padding: 10px 28px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.gt-hint { margin-left: auto; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gt { flex: 1; min-height: 0; overflow: auto; position: relative; user-select: none; }
+.gt.is-dragging, .gt.is-dragging * { cursor: grabbing !important; }
+.gt__inner { position: relative; min-height: 100%; }
+.gt__head { position: sticky; top: 0; z-index: 8; display: flex; background: var(--bg); }
+.gt__corner, .gt__scale { box-shadow: inset 0 -1px 0 var(--text); }
+.gt__corner { position: sticky; left: 0; z-index: 9; flex: none; display: flex; align-items: flex-end; padding: 0 12px 8px; font: 600 11.5px var(--h); color: var(--muted); background: var(--bg); border-right: 1px solid var(--line); }
+.gt__scale { position: relative; flex: none; }
+.gt__scale-top, .gt__scale-bot { position: relative; height: 26px; }
+.gt__scale-top span, .gt__scale-bot span { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; overflow: hidden; white-space: nowrap; border-left: 1px solid var(--line); }
+.gt__scale-top span { padding-left: 8px; font: 700 12px var(--h); color: var(--text); }
+.gt__scale-bot span { justify-content: center; font: 500 11px var(--b); color: var(--muted); }
+.gt__scale-bot span.is-weekend { background: var(--gt-weekend); }
+.gt__scale-bot span.is-today { color: #fff; background: var(--coral); font-weight: 700; }
+.gt__body { position: relative; }
+.gt__canvas { position: absolute; top: 0; pointer-events: none; z-index: 0; clip-path: inset(0 0 0 var(--gt-scroll, 0px)); }
+.gt__canvas--top { z-index: 2; }
+.gt__grid { position: absolute; inset: 0; pointer-events: none; }
+.gt__today { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--coral); z-index: 2; pointer-events: none; }
+.gt__row { position: absolute; left: 0; right: 0; display: flex; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.gt__row:hover .gt__track { background: color-mix(in srgb, var(--text) 2.5%, transparent); }
+.gt__row--group { background: var(--bg-2); border-bottom-color: var(--line); }
+.gt__cell { position: sticky; left: 0; z-index: 6; flex: none; display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 10px 0 12px; border: 0; border-right: 1px solid var(--line); background: var(--bg); text-align: left; font: 500 13px var(--b); color: var(--text); cursor: pointer; min-width: 0; }
+.gt__row--group .gt__cell { background: var(--bg-2); font-family: var(--h); }
+.gt__row--group .gt__cell b { font-size: 12.5px; }
+.gt__row--group .gt__cell .ic { width: 14px; height: 14px; color: var(--muted); }
+.gt__cell:hover .gt__name { text-decoration: underline; text-underline-offset: 3px; }
+.gt__dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.gt__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gt__row.is-done .gt__name { color: var(--muted); text-decoration: line-through; }
+.gt__waits { font: 700 10.5px var(--h); color: var(--text-2); border: 1px solid var(--line-2); padding: 0 5px; line-height: 16px; }
+.gt__cell .av-stack .av { width: 20px; height: 20px; font-size: 9px; }
+.gt__track { position: relative; flex: none; height: 100%; }
+.gt__track.is-drawable { cursor: crosshair; }
+.gt__track.is-drawable:hover::after { content: 'Drag across to schedule'; position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 11.5px; color: var(--muted); pointer-events: none; position: sticky; }
+.gt__barwrap { position: absolute; top: 7px; bottom: 7px; display: flex; align-items: center; z-index: 3; }
+.gt__bar { position: relative; height: 100%; width: 100%; background: color-mix(in srgb, var(--c) 82%, #fff); border-left: 3px solid var(--c); display: flex; align-items: center; overflow: hidden; color: #fff; font: 600 12px var(--h); text-shadow: 0 1px 1px rgba(0,0,0,.18); }
+.gt__bar.is-editable { cursor: grab; }
+.gt__row.is-done .gt__bar { opacity: 0.45; }
+.gt__bar.is-late { box-shadow: inset 0 -3px 0 var(--coral-d); }
+.gt__label { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.gt__outside { position: absolute; left: calc(100% + 8px); white-space: nowrap; font: 500 12px var(--b); color: var(--text-2); pointer-events: none; }
+.gt__h { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 1; }
+.gt__h--l { left: -3px; }
+.gt__h--r { right: 0; }
+.gt__bar.is-editable:hover .gt__h::after { content: ''; position: absolute; top: 25%; bottom: 25%; left: 3px; width: 2px; background: rgba(255,255,255,.85); }
+.gt__linker { position: absolute; right: -16px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--text-2); background: var(--bg); cursor: crosshair; opacity: 0; transition: opacity .12s; z-index: 2; }
+.gt__row:hover .gt__linker, .gt.is-dragging .gt__linker { opacity: 1; }
+.gt__barwrap.is-dragging { z-index: 4; }
+.gt__barwrap.is-dragging .gt__bar { outline: 2px solid var(--text); }
+.gt__links { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; }
+.gt__link { fill: none; stroke: var(--gt-link); stroke-width: 1.5; }
+.gt__link.is-late { stroke: var(--coral); }
+.gt__link.is-drawing { stroke: var(--text); stroke-dasharray: 4 3; }
+.gt__link-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; }
+.gt__link-hit:hover + .gt__link, g:hover .gt__link { stroke-width: 2.5; }
+.gt__linkpop { position: absolute; z-index: 7; transform: translate(-50%, -120%); background: var(--bg); border: 1px solid var(--line); box-shadow: 0 6px 20px rgba(0,0,0,.12); }
+.gt__empty { position: sticky; left: 0; padding: 40px 28px; color: var(--muted); }
+@media (max-width: 720px) { .gt-bar { padding: 10px 16px; } .gt-hint { display: none; } }

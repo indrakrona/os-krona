@@ -118,6 +118,8 @@ export interface Task {
   comments: Comment[];
   activity: Activity[];
   attachments?: Attachment[];
+  /** Ids of tasks that must finish before this one can (dependencies). */
+  waitingOn?: string[];
   position: number;
   createdAt: string;
   createdBy: string;
@@ -145,7 +147,7 @@ export interface Notice {
   read: boolean;
 }
 
-export type ViewKind = 'list' | 'board' | 'calendar';
+export type ViewKind = 'list' | 'board' | 'calendar' | 'gantt';
 export type GroupBy = 'status' | 'assignee' | 'priority' | 'none';
 
 export type Route =

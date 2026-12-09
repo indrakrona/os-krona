@@ -601,3 +601,22 @@ test('admins can create accounts with a password to share', async () => {
   assert.equal((await new Client().post('/api/auth/login', { email: 'a1@krona.co.id', password: bulk.body.logins[0].password })).status, 200);
   assert.equal((await new Client().get(`/api/invites/${a.body.link.split('/invite/')[1]}`)).status, 410, 'their old invitation link is closed');
 });
+
+test('dependencies: tasks can wait on others, without loops', async () => {
+  const b = (await owner.get('/api/bootstrap')).body;
+  const list = b.lists[0].id;
+  const a = (await owner.post('/api/tasks', { listId: list, name: 'Shoot' })).body;
+  const c = (await owner.post('/api/tasks', { listId: list, name: 'Edit' })).body;
+  const d = (await owner.post('/api/tasks', { listId: list, name: 'Publish' })).body;
+  assert.equal((await owner.patch(`/api/tasks/${c.id}`, { waitingOn: [a.id] })).status, 200);
+  assert.equal((await owner.patch(`/api/tasks/${d.id}`, { waitingOn: [c.id] })).status, 200);
+  const r = await owner.patch(`/api/tasks/${a.id}`, { waitingOn: [d.id] });
+  assert.equal(r.status, 400, 'a loop through three tasks is refused');
+  assert.match(r.body.message, /loop/);
+  assert.equal((await owner.patch(`/api/tasks/${a.id}`, { waitingOn: [a.id] })).status, 400);
+  assert.equal((await owner.patch(`/api/tasks/${a.id}`, { waitingOn: ['t-nope'] })).status, 400);
+  const edit = (await owner.get('/api/bootstrap')).body.tasks.find((t: { id: string }) => t.id === c.id);
+  assert.deepEqual(edit.waitingOn, [a.id]);
+  assert.ok(edit.activity.some((x: { text: string }) => /now waits on KR-\d+ Shoot/.test(x.text)));
+  assert.equal((await owner.patch(`/api/tasks/${c.id}`, { waitingOn: [] })).status, 200);
+});

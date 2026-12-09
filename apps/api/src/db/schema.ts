@@ -163,6 +163,8 @@ export const tasks = pgTable(
     tags: jsonb('tags').notNull().$type<string[]>().default([]),
     fields: jsonb('fields').notNull().$type<Record<string, FieldValue>>().default({}),
     checklist: jsonb('checklist').notNull().$type<ChecklistItem[]>().default([]),
+    /** Tasks that must finish before this one (Gantt dependencies). */
+    waitingOn: jsonb('waiting_on').notNull().$type<string[]>().default([]),
     position: doublePrecision('position').notNull().default(0),
     createdAt: ts('created_at').notNull().defaultNow(),
     createdBy: text('created_by').notNull(),
