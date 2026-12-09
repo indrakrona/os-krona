@@ -59,6 +59,7 @@ export class DataService {
       watchers: r.watchers,
       priority: r.priority,
       waitingOn: r.waitingOn ?? [],
+      repeat: r.repeat ?? null,
       startDate: r.startDate,
       dueDate: r.dueDate,
       tags: r.tags,

@@ -23,6 +23,7 @@ import { ImportService } from './importer/import.service';
 import { AttachmentsController, AuthController, DashboardController, DriveController, TimeController, ImportController, StructureController, TasksController, WorkspaceController } from './controllers';
 import { AttachmentsService } from './core/attachments.service';
 import { TimeService } from './core/time.service';
+import { RepeatService } from './core/repeat.service';
 import { DashboardService } from './core/dashboard.service';
 import { DriveService } from './drive/drive.service';
 
@@ -50,6 +51,7 @@ class AppModule {
         DriveService,
         AttachmentsService,
         TimeService,
+        RepeatService,
         DashboardService,
       ],
     };

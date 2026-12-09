@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { CalendarDays, Plus, X } from 'lucide-react';
+import { CalendarDays, Plus, Repeat as RepeatIcon, X } from 'lucide-react';
 import { useStore, statusesForList } from '../store';
 import { AssigneeMenu, AvatarStack, MenuItem, Popover, PriorityFlag, PriorityMenu, StatusBox, StatusMenu, StatusPill, usePopover } from './ui';
-import type { FieldDef, Task } from '../types';
+import type { FieldDef, Repeat, RepeatEvery, Task } from '../types';
 import { addDays, cx, dueLabel, formatMoney, today, longDate, daysBetween } from '../lib/util';
 import { isClosedish, statusOf } from '../lib/view';
 
@@ -100,7 +100,14 @@ export function DueControl({ t, compact, field = 'dueDate' }: { t: Task; compact
     <>
       <button className={compact ? 'cell-btn' : 'prop-btn'} onClick={(e) => { e.stopPropagation(); pop.toggle(e.currentTarget); }} aria-label={field === 'dueDate' ? 'Due date' : 'Start date'}>
         {val ? (
-          field === 'dueDate' ? <DueText t={t} /> : <span className="due">{dueLabel(val)}</span>
+          field === 'dueDate' ? (
+            <>
+              <DueText t={t} />
+              {t.repeat && <RepeatIcon className="ic rep-mark" aria-label={`Repeats ${REPEAT_TEXT[t.repeat.every]}`} />}
+            </>
+          ) : (
+            <span className="due">{dueLabel(val)}</span>
+          )
         ) : compact ? (
           <span className="cell-empty"><CalendarDays className="ic" style={{ width: 14 }} /></span>
         ) : (
@@ -227,6 +234,55 @@ export function FieldControl({ t, f, compact }: { t: Task; f: FieldDef; compact?
               />
               <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Press Enter to save</div>
             </div>
+          )}
+        </Popover>
+      )}
+    </>
+  );
+}
+
+export const REPEAT_TEXT: Record<RepeatEvery, string> = { day: 'every day', week: 'every week', '2weeks': 'every 2 weeks', month: 'every month', year: 'every year' };
+const EVERY: RepeatEvery[] = ['day', 'week', '2weeks', 'month', 'year'];
+
+/** Repeat a task: how often, and whether the next copy comes when it is done or on its date. */
+export function RepeatControl({ t }: { t: Task }) {
+  const s = useStore();
+  const pop = usePopover();
+  const r = t.repeat ?? null;
+  const set = (next: Repeat | null) => s.updateTask(t.id, { repeat: next });
+  const cap = (x: string) => x[0].toUpperCase() + x.slice(1);
+  return (
+    <>
+      <button className="prop-btn" onClick={(e) => { e.stopPropagation(); pop.toggle(e.currentTarget); }} aria-label="Repeat">
+        {r ? (
+          <span className="rep-val">
+            {cap(REPEAT_TEXT[r.every])}
+            <span className="muted"> · {r.on === 'schedule' ? 'on schedule' : 'when done'}</span>
+          </span>
+        ) : (
+          <span className="ph">Does not repeat</span>
+        )}
+      </button>
+      {pop.open && pop.rect && (
+        <Popover rect={pop.rect} onClose={pop.close} width={268}>
+          <div className="pop__title">Repeat</div>
+          <MenuItem checked={!r} onClick={() => { set(null); pop.close(); }}>Does not repeat</MenuItem>
+          {EVERY.map((e) => (
+            <MenuItem key={e} checked={r?.every === e} onClick={() => set({ every: e, on: r?.on ?? 'done' })}>
+              {cap(REPEAT_TEXT[e])}
+            </MenuItem>
+          ))}
+          {r && (
+            <>
+              <div className="sep" />
+              <div className="pop__title">Make the next one</div>
+              <MenuItem checked={r.on === 'done'} onClick={() => set({ ...r, on: 'done' })}>When done</MenuItem>
+              <MenuItem checked={r.on === 'schedule'} onClick={() => set({ ...r, on: 'schedule' })}>On schedule</MenuItem>
+              <p className="rep-note">
+                {r.on === 'schedule' ? 'The next one is made on the due date, even if this one is not done.' : 'The next one is made when this one is marked done.'}{' '}
+                {t.dueDate || t.startDate ? 'It copies this task with the dates moved on.' : 'This task has no dates, so the next one is due one step after it is made.'}
+              </p>
+            </>
           )}
         </Popover>
       )}

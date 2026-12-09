@@ -122,6 +122,8 @@ export interface Task {
   waitingOn?: string[];
   /** Minutes tracked on this task, by everyone. */
   timeSpent?: number;
+  /** Repeat this task: a fresh copy is made for the next date. */
+  repeat?: Repeat | null;
   position: number;
   createdAt: string;
   createdBy: string;
@@ -182,4 +184,14 @@ export interface Grant {
   memberId: string;
   principal?: 'member' | 'team';
   level: Level;
+}
+
+export type RepeatEvery = 'day' | 'week' | '2weeks' | 'month' | 'year';
+/**
+ * done: the next copy is made when this one is marked done or closed.
+ * schedule: the next copy is made on the due date, done or not (or straight away if it is finished early).
+ */
+export interface Repeat {
+  every: RepeatEvery;
+  on: 'done' | 'schedule';
 }

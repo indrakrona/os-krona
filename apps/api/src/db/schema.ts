@@ -1,5 +1,5 @@
 import { pgTable, text, integer, boolean, jsonb, doublePrecision, timestamp, index, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core';
-import type { ChecklistItem, FieldDef, FieldValue, Status } from '../domain/types';
+import type { ChecklistItem, FieldDef, FieldValue, Status, Repeat } from '../domain/types';
 
 const ts = (n: string) => timestamp(n, { withTimezone: true, mode: 'string' });
 
@@ -165,6 +165,8 @@ export const tasks = pgTable(
     checklist: jsonb('checklist').notNull().$type<ChecklistItem[]>().default([]),
     /** Tasks that must finish before this one (Gantt dependencies). */
     waitingOn: jsonb('waiting_on').notNull().$type<string[]>().default([]),
+    /** Repeat settings; moves to the next copy when that copy is made. */
+    repeat: jsonb('repeat').$type<Repeat | null>(),
     // Delivery history, kept up to date as the task moves (feeds the dashboards).
     /** First time the task entered an active status. */
     startedAt: ts('started_at'),

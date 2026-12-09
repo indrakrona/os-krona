@@ -1,5 +1,5 @@
 import { randomBytes } from 'crypto';
-import type { Member, Status, Task } from './types';
+import type { Member, RepeatEvery, Status, Task } from './types';
 
 const ALPHA = 'abcdefghijkmnpqrstuvwxyz23456789';
 
@@ -144,4 +144,36 @@ export function historyChange(
     out.slipDays = before.slipDays + Math.round((Date.parse(next.dueDate) - Date.parse(before.dueDate)) / 864e5);
   }
   return out;
+}
+
+export const REPEAT_LABEL: Record<RepeatEvery, string> = { day: 'every day', week: 'every week', '2weeks': 'every 2 weeks', month: 'every month', year: 'every year' };
+
+/** One step of a repeat. Months and years keep the day of the month, or use the last day when it is shorter (31 Jan -> 28 Feb). */
+export function stepDate(d: string, every: RepeatEvery, n = 1): string {
+  const [y, m, day] = d.split('-').map(Number);
+  if (every === 'day' || every === 'week' || every === '2weeks') {
+    const days = (every === 'day' ? 1 : every === 'week' ? 7 : 14) * n;
+    return new Date(Date.UTC(y, m - 1, day + days)).toISOString().slice(0, 10);
+  }
+  const months = (every === 'month' ? 1 : 12) * n;
+  const ty = y + Math.floor((m - 1 + months) / 12);
+  const tm = ((m - 1 + months) % 12 + 12) % 12;
+  const last = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(ty, tm, Math.min(day, last))).toISOString().slice(0, 10);
+}
+
+/**
+ * Dates for the next copy: the due date (or start date) moves on by one step, and more if needed so the copy
+ * is never already past (like ClickUp, no copies in the past). The start keeps its distance to the due date.
+ * A task with no dates gets a due date one step from today.
+ */
+export function nextRepeatDates(startDate: string | null, dueDate: string | null, every: RepeatEvery, today: string): { startDate: string | null; dueDate: string | null } {
+  const anchor = dueDate ?? startDate;
+  if (!anchor) return { startDate: null, dueDate: stepDate(today, every) };
+  let n = 1;
+  while (stepDate(anchor, every, n) <= today && n < 5000) n++;
+  const gap = startDate && dueDate ? Math.round((Date.parse(dueDate) - Date.parse(startDate)) / 864e5) : 0;
+  const next = stepDate(anchor, every, n);
+  if (dueDate) return { dueDate: next, startDate: startDate ? new Date(Date.parse(next) - gap * 864e5).toISOString().slice(0, 10) : null };
+  return { startDate: next, dueDate: null };
 }

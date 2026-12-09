@@ -705,3 +705,52 @@ test('dashboards: personal for everyone, company for owners only', async () => {
   assert.ok(Array.isArray(c.body.attention) && Array.isArray(c.body.people) && c.body.trends.length === 8);
   assert.ok('onTime' in c.body.headline);
 });
+
+test('repeat dates: steps, month ends, never in the past', async () => {
+  const { stepDate, nextRepeatDates } = await import('../domain/logic');
+  assert.equal(stepDate('2027-01-31', 'month'), '2027-02-28');
+  assert.equal(stepDate('2028-02-29', 'year'), '2029-02-28');
+  assert.equal(stepDate('2027-03-01', '2weeks'), '2027-03-15');
+  assert.deepEqual(nextRepeatDates('2027-03-01', '2027-03-03', 'week', '2027-02-01'), { startDate: '2027-03-08', dueDate: '2027-03-10' });
+  assert.deepEqual(nextRepeatDates(null, '2027-01-04', 'day', '2027-01-10'), { startDate: null, dueDate: '2027-01-11' }, 'finished late: next is tomorrow, not in the past');
+  assert.deepEqual(nextRepeatDates(null, null, 'week', '2027-01-10'), { startDate: null, dueDate: '2027-01-17' });
+});
+
+test('repeating tasks: finishing makes the next copy once; on-schedule ones repeat on their date', async () => {
+  const boot = (await owner.get('/api/bootstrap')).body;
+  const list = boot.lists[0];
+  const space = boot.spaces.find((s: { id: string }) => s.id === list.spaceId);
+  const sts = (list.statuses?.length ? list.statuses : space.statuses) as { id: string; group: string }[];
+  const done = sts.find((s) => s.group === 'done')!;
+  const far = '2030-01-15';
+  const t = (await owner.post('/api/tasks', { listId: list.id, name: 'Monthly report', startDate: '2030-01-10', dueDate: far, checklist: [{ text: 'Pull numbers', done: true }] })).body;
+  await owner.post('/api/tasks', { listId: list.id, parentId: t.id, name: 'Charts', dueDate: '2030-01-12' });
+  assert.equal((await owner.patch(`/api/tasks/${t.id}`, { repeat: { every: 'fortnight' } })).status, 400);
+  assert.equal((await owner.patch(`/api/tasks/${t.id}`, { repeat: { every: 'month', on: 'done' } })).status, 200);
+  await owner.patch(`/api/tasks/${t.id}`, { statusId: done.id });
+  let all = (await owner.get('/api/bootstrap')).body.tasks as { id: string; name: string; parentId: string | null; dueDate: string; startDate: string; statusId: string; repeat: unknown; checklist: { done: boolean }[] }[];
+  const copies = all.filter((x) => x.name === 'Monthly report' && x.id !== t.id);
+  assert.equal(copies.length, 1);
+  const next = copies[0];
+  assert.deepEqual([next.startDate, next.dueDate], ['2030-02-10', '2030-02-15']);
+  assert.equal(next.statusId, sts[0].id);
+  assert.deepEqual(next.repeat, { every: 'month', on: 'done' });
+  assert.equal(next.checklist[0].done, false);
+  assert.equal(all.find((x) => x.id === t.id)!.repeat, null, 'the setting moved to the copy');
+  assert.equal(all.find((x) => x.parentId === next.id && x.name === 'Charts')!.dueDate, '2030-02-12', 'subtasks come along');
+  // Reopen and finish the old one again: no second copy.
+  await owner.patch(`/api/tasks/${t.id}`, { statusId: sts[0].id });
+  await owner.patch(`/api/tasks/${t.id}`, { statusId: done.id });
+  all = (await owner.get('/api/bootstrap')).body.tasks;
+  assert.equal(all.filter((x) => x.name === 'Monthly report').length, 2);
+
+  const s = (await owner.post('/api/tasks', { listId: list.id, name: 'Weekly standup notes', dueDate: '2026-01-05' })).body;
+  await owner.patch(`/api/tasks/${s.id}`, { repeat: { every: 'week', on: 'schedule' } });
+  const { TasksService } = await import('../core/tasks.service');
+  assert.ok((await app.get(TasksService).runScheduledRepeats()) >= 1);
+  all = (await owner.get('/api/bootstrap')).body.tasks;
+  const weekly = all.filter((x) => x.name === 'Weekly standup notes');
+  assert.equal(weekly.length, 2, 'made on schedule even though not done');
+  assert.ok(weekly.some((x) => x.dueDate > '2026-12-01' && x.repeat), 'next one is in the future and carries the repeat');
+  assert.equal(await app.get(TasksService).runScheduledRepeats(), 0, 'and only once');
+});

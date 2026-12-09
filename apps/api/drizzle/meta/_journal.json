@@ -57,6 +57,13 @@
       "when": 1796831540981,
       "tag": "0007_history_time",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796834352661,
+      "tag": "0008_task_repeat",
+      "breakpoints": true
     }
   ]
 }

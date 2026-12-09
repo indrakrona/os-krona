@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { CalendarClock, CalendarDays, CircleDot, Flag, FolderInput, MoreHorizontal, Plus, Tag, Trash2, Users, X, ArrowUpRight, ListChecks, Hash, Type, Link2, ToggleLeft, CornerLeftUp, Paperclip } from 'lucide-react';
+import { CalendarClock, CalendarDays, CircleDot, Flag, FolderInput, MoreHorizontal, Plus, Tag, Trash2, Users, X, ArrowUpRight, ListChecks, Hash, Type, Link2, ToggleLeft, CornerLeftUp, Paperclip, Repeat as RepeatIcon } from 'lucide-react';
 import { useStore, levelOf, can } from '../store';
 import type { FieldDef, Task, FieldType } from '../types';
 import { Attachments, MAX_FILE, fileSize, uploadFile } from './Attachments';
 import { TimeTracker } from './TimeTracker';
 import { Dependencies } from './Dependencies';
 import { SERVER, del as apiDel } from '../lib/api';
-import { AssigneeControl, DueControl, FieldControl, PriorityControl, StatusControl } from './cells';
+import { AssigneeControl, DueControl, FieldControl, PriorityControl, StatusControl, RepeatControl } from './cells';
 import { Avatar, MenuItem, Popover, usePopover } from './ui';
 import { statusOf } from '../lib/view';
 import { cx, timeAgo, uid } from '../lib/util';
@@ -109,6 +109,12 @@ function PanelBody({ t, close }: { t: Task; close: () => void }) {
             <dd><DueControl t={t} field="startDate" /></dd>
             <dt><CalendarDays /> Due date</dt>
             <dd><DueControl t={t} /></dd>
+            {SERVER && !t.parentId && (
+              <>
+                <dt><RepeatIcon /> Repeat</dt>
+                <dd><RepeatControl t={t} /></dd>
+              </>
+            )}
             <dt><Flag /> Priority</dt>
             <dd><PriorityControl t={t} /></dd>
             <dt><Tag /> Tags</dt>

@@ -1089,3 +1089,9 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
   .set-sec { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .tbl-wrap { margin: 0 -20px -18px; }
 }
+
+/* Repeat */
+.rep-mark { width: 13px; height: 13px; margin-left: 5px; color: var(--muted); vertical-align: -2px; flex: none; }
+.rep-val { font-size: 13.5px; }
+.rep-val .muted { font-size: 12.5px; }
+.rep-note { margin: 6px 12px 8px; font-size: 12px; line-height: 1.45; color: var(--muted); }

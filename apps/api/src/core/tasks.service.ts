@@ -7,8 +7,10 @@ import { DataService } from './data.service';
 import { NotifyService } from './notify.service';
 import { RealtimeGateway } from './realtime.gateway';
 import { DriveService } from '../drive/drive.service';
-import { cleanId, describeChange, historyChange, mapStatus, statusesForList, uid } from '../domain/logic';
-import type { ChecklistItem, FieldValue, Priority, Task } from '../domain/types';
+import { REPEAT_LABEL, cleanId, describeChange, historyChange, mapStatus, nextRepeatDates, statusesForList, uid } from '../domain/logic';
+import { localNow } from './digest.service';
+import { config } from './base';
+import type { ChecklistItem, FieldValue, Priority, Repeat, Task } from '../domain/types';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const dayMs = 864e5;
@@ -17,7 +19,7 @@ const addDays = (d: string, n: number) => new Date(toDay(d) + n * dayMs).toISOSt
 const daysBetween = (a: string, b: string) => Math.round((toDay(b) - toDay(a)) / dayMs);
 const PRIORITIES = ['urgent', 'high', 'normal', 'low'];
 
-type Patch = Partial<Pick<Task, 'name' | 'description' | 'statusId' | 'assignees' | 'priority' | 'startDate' | 'dueDate' | 'tags' | 'fields' | 'checklist' | 'position' | 'waitingOn'>>;
+type Patch = Partial<Pick<Task, 'name' | 'description' | 'statusId' | 'assignees' | 'priority' | 'startDate' | 'dueDate' | 'tags' | 'fields' | 'checklist' | 'position' | 'waitingOn' | 'repeat'>>;
 
 @Injectable()
 export class TasksService {
@@ -78,6 +80,12 @@ export class TasksService {
         .map((c) => ({ id: cleanId(c.id, 'c-'), text: str(c.text, 500), done: !!c.done }));
     }
     if ('position' in raw && typeof raw.position === 'number' && Number.isFinite(raw.position)) p.position = raw.position;
+    if ('repeat' in raw) {
+      const r = raw.repeat as Record<string, unknown> | null;
+      if (r === null) p.repeat = null;
+      else if (r && typeof r === 'object' && typeof r.every === 'string' && r.every in REPEAT_LABEL) p.repeat = { every: r.every as Repeat['every'], on: r.on === 'schedule' ? 'schedule' : 'done' };
+      else throw bad('Repeat every day, week, 2 weeks, month or year');
+    }
     if ('waitingOn' in raw) {
       const ids = Array.isArray(raw.waitingOn) ? [...new Set(raw.waitingOn.filter((x): x is string => typeof x === 'string'))].slice(0, 50) : [];
       if (ids.length) {
@@ -193,6 +201,9 @@ export class TasksService {
     }
     const sts = statusesForList(this.statusSource(ctx), row.listId);
     const lines = [...describeChange(before, p, sts, await this.members(me.workspaceId)), ...depLines];
+    if ('repeat' in p && JSON.stringify(p.repeat ?? null) !== JSON.stringify(row.repeat ?? null)) {
+      lines.push(p.repeat ? `set it to repeat ${REPEAT_LABEL[p.repeat.every]}, ${p.repeat.on === 'schedule' ? 'on schedule' : 'when done'}` : 'stopped it repeating');
+    }
     const watchers = p.assignees ? [...new Set([...row.watchers, ...p.assignees])] : row.watchers;
     if (p.name === '') delete p.name;
     const now = new Date().toISOString();
@@ -202,7 +213,77 @@ export class TasksService {
     await this.fanOut(me, row, before, p, sts);
     const out = await this.broadcast(id);
     if ('startDate' in p || 'dueDate' in p) await this.shiftDependents(me, ctx, id);
+    // Repeating: finishing the task makes the next copy (for both "when done" and "on schedule").
+    const repeat = 'repeat' in p ? p.repeat : row.repeat;
+    if (repeat && hist.closedAt && !row.parentId) await this.spawnRepeat(id, me.id);
     return out;
+  }
+
+  /**
+   * Make the next copy of a repeating task: same list, name, description, people, priority, tags, fields,
+   * checklist (unticked) and subtasks, in the first status, with dates moved on. The repeat setting moves to
+   * the copy, so each task repeats once and reopening the old one makes no second copy.
+   * Comments, files and tracked time stay with the original (as in ClickUp).
+   */
+  async spawnRepeat(id: string, actorId: string) {
+    const row = await this.data.taskRow(id);
+    if (!row || !row.repeat || row.deletedAt) return null;
+    const repeat = row.repeat;
+    // Claim it first, so two triggers at once cannot make two copies.
+    const claimed = await this.db.update(schema.tasks).set({ repeat: null }).where(and(eq(schema.tasks.id, id), sql`${schema.tasks.repeat} is not null`)).returning({ id: schema.tasks.id });
+    if (!claimed.length) return null;
+    const ctxSrc = { spaces: await this.db.select().from(schema.spaces).where(eq(schema.spaces.workspaceId, row.workspaceId)), folders: await this.db.select().from(schema.folders).where(eq(schema.folders.workspaceId, row.workspaceId)), lists: await this.db.select().from(schema.lists).where(eq(schema.lists.workspaceId, row.workspaceId)) };
+    const sts = statusesForList(ctxSrc, row.listId);
+    const today = localNow(config().tz).date;
+    const dates = nextRepeatDates(row.startDate, row.dueDate, repeat.every, today);
+    const copy = async (src: TaskRow, parentId: string | null, d: { startDate: string | null; dueDate: string | null }, rep: Repeat | null) => {
+      const [{ key }] = await this.db
+        .update(schema.workspaces)
+        .set({ nextKey: sql`${schema.workspaces.nextKey} + 1` })
+        .where(eq(schema.workspaces.id, src.workspaceId))
+        .returning({ key: sql<number>`${schema.workspaces.nextKey} - 1` });
+      const nid = uid('t-');
+      const now = new Date().toISOString();
+      await this.db.insert(schema.tasks).values({
+        id: nid, workspaceId: src.workspaceId, key: Number(key), listId: src.listId, parentId,
+        name: src.name, description: src.description, statusId: sts[0].id,
+        assignees: src.assignees, watchers: src.watchers, priority: src.priority,
+        startDate: d.startDate, dueDate: d.dueDate, tags: src.tags, fields: src.fields,
+        checklist: src.checklist.map((c) => ({ ...c, id: uid('c-'), done: false })),
+        repeat: rep, position: src.position + 0.5, createdBy: actorId, statusChangedAt: now, createdAt: now, updatedAt: now,
+      });
+      return { id: nid, key: Number(key) };
+    };
+    const next = await copy(row, null, dates, repeat);
+    // Subtasks come along, their dates moved by the same amount.
+    const shift = row.dueDate && dates.dueDate ? Math.round((Date.parse(dates.dueDate) - Date.parse(row.dueDate)) / 864e5) : row.startDate && dates.startDate ? Math.round((Date.parse(dates.startDate) - Date.parse(row.startDate)) / 864e5) : 0;
+    const subs = await this.db.select().from(schema.tasks).where(and(eq(schema.tasks.parentId, id), isNull(schema.tasks.deletedAt)));
+    for (const s of subs) await copy(s, next.id, { startDate: s.startDate && shift ? addDays(s.startDate, shift) : s.startDate, dueDate: s.dueDate && shift ? addDays(s.dueDate, shift) : s.dueDate }, null);
+    const when = dates.dueDate ? `due ${dates.dueDate}` : dates.startDate ? `starting ${dates.startDate}` : '';
+    await this.log(row.workspaceId, id, actorId, [`made the next one, KR-${next.key}${when ? `, ${when}` : ''}`]);
+    await this.log(row.workspaceId, next.id, actorId, [`made this from KR-${row.key}, which repeats ${REPEAT_LABEL[repeat.every]}`]);
+    if (row.assignees.length) await this.notify.notify({ workspaceId: row.workspaceId, taskId: next.id, taskName: row.name, actorId, recipients: row.assignees.filter((a) => a !== actorId), kind: 'assigned', text: `repeated a task for you${when ? `, ${when}` : ''}` });
+    await this.broadcast(id);
+    for (const s of await this.db.select({ id: schema.tasks.id }).from(schema.tasks).where(eq(schema.tasks.parentId, next.id))) await this.broadcast(s.id);
+    await this.broadcast(next.id);
+    this.drive.kick(row.workspaceId);
+    return next.id;
+  }
+
+  /** Repeats set "on schedule" whose due date (or start date) has come: make their next copy. */
+  async runScheduledRepeats() {
+    const today = localNow(config().tz).date;
+    const due = await this.db
+      .select({ id: schema.tasks.id, createdBy: schema.tasks.createdBy, repeat: schema.tasks.repeat, dueDate: schema.tasks.dueDate, startDate: schema.tasks.startDate })
+      .from(schema.tasks)
+      .where(and(isNull(schema.tasks.deletedAt), isNull(schema.tasks.parentId), sql`${schema.tasks.repeat} is not null`));
+    let made = 0;
+    for (const t of due) {
+      const when = t.dueDate ?? t.startDate;
+      if (t.repeat?.on !== 'schedule' || !when || when > today) continue;
+      if (await this.spawnRepeat(t.id, t.createdBy)) made++;
+    }
+    return made;
   }
 
   /**
