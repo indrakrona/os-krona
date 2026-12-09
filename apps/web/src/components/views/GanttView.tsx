@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { useStore, levelOf, can } from '../../store';
 import type { Task } from '../../types';
 import { groupTasks, statusOf } from '../../lib/view';
+import { cascadeShift } from '../../lib/deps';
 import { Avatar } from '../ui';
 import type { useScope } from '../LocationView';
 import { addDays, cx, daysBetween, monthName, parseDate, today } from '../../lib/util';
@@ -185,8 +186,29 @@ export function GanttView({ scope }: { scope: Scope }) {
     };
   }, [drag]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Where the dragged task would land, and the waiting tasks that would move with it. */
+  const own = (t: Task): [string, string] | null => {
+    const sp = spanOf(t);
+    if (!drag || drag.id !== t.id || drag.mode === 'link' || drag.mode === 'draw' || !sp) return null;
+    if (drag.mode === 'move') return [addDays(sp[0], drag.days), addDays(sp[1], drag.days)];
+    if (drag.mode === 'start') {
+      const ns = addDays(drag.s0, drag.days);
+      return [ns > drag.e0 ? drag.e0 : ns, drag.e0];
+    }
+    const ne = addDays(drag.e0, drag.days);
+    return [drag.s0, ne < drag.s0 ? drag.s0 : ne];
+  };
+  const dragTask = drag ? s.tasks.find((t) => t.id === drag.id) : undefined;
+  const dragTo = dragTask ? own(dragTask) : null;
+  const pushed = useMemo(
+    () => (dragTask && dragTo && (drag as { days?: number }).days ? cascadeShift(s.tasks, dragTask.id, { startDate: dragTo[0], dueDate: dragTo[1] }, editable) : new Map<string, { startDate: string | null; dueDate: string | null }>()),
+    [dragTask?.id, dragTo?.[0], dragTo?.[1]], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   /** Where a task's bar is drawn, including a drag in progress. */
   const barOf = (t: Task): [string, string] | null => {
+    const p = pushed.get(t.id);
+    if (p) return spanOf({ ...t, startDate: p.startDate, dueDate: p.dueDate });
     const sp = spanOf(t);
     if (drag && drag.id === t.id) {
       if (drag.mode === 'draw') {
@@ -299,12 +321,12 @@ export function GanttView({ scope }: { scope: Scope }) {
         </div>
         <button className="btn btn--ghost" onClick={() => scroller.current && (scroller.current.scrollLeft = Math.max(0, x(T) - (scroller.current.clientWidth - LEFT) * 0.3))}>Today</button>
         <span className="gt-hint">
-          {dragged ? `${fmt(dragged[0])} – ${fmt(dragged[1])} · ${daysBetween(dragged[0], dragged[1]) + 1} ${daysBetween(dragged[0], dragged[1]) ? 'days' : 'day'}` : unscheduledCount ? `${unscheduledCount} without dates: drag across their row to schedule` : 'Drag bars to move, their ends to change dates, and the dot to link tasks'}
+          {dragged ? `${fmt(dragged[0])} – ${fmt(dragged[1])} · ${daysBetween(dragged[0], dragged[1]) + 1} ${daysBetween(dragged[0], dragged[1]) ? 'days' : 'day'}${pushed.size ? ` · moves ${pushed.size} waiting ${pushed.size === 1 ? 'task' : 'tasks'} too` : ''}` : unscheduledCount ? `${unscheduledCount} without dates: drag across their row to schedule` : 'Drag bars to move, their ends to change dates, and the dot to link tasks'}
         </span>
       </div>
 
       <div
-        className={cx('gt', drag && 'is-dragging')}
+        className={cx('gt', drag && 'is-dragging', drag?.mode === 'link' && 'is-linking')}
         ref={scroller}
         onPointerDown={() => setLinkSel(null)}
         onScroll={(e) => e.currentTarget.style.setProperty('--gt-scroll', `${e.currentTarget.scrollLeft}px`)}
@@ -349,6 +371,7 @@ export function GanttView({ scope }: { scope: Scope }) {
                   W={W}
                   canEdit={editable(r.t)}
                   dragging={!!drag && drag.id === r.t.id}
+                  pushed={pushed.has(r.t.id)}
                   onBar={startBar}
                   onDraw={(e) => {
                     if (!editable(r.t) || spanOf(r.t) || e.button !== 0) return;
@@ -428,6 +451,7 @@ function TaskRow(p: {
   W: number;
   canEdit: boolean;
   dragging: boolean;
+  pushed?: boolean;
   onBar: (e: RPointerEvent, t: Task, mode: 'move' | 'start' | 'end') => void;
   onDraw: (e: RPointerEvent) => void;
   onLink: (e: RPointerEvent) => void;
@@ -452,7 +476,7 @@ function TaskRow(p: {
       <div className={cx('gt__track', !bar && p.canEdit && 'is-drawable')} style={{ width: p.W }} onPointerDown={p.onDraw}>
         {bar && (
           <div
-            className={cx('gt__barwrap', p.dragging && 'is-dragging')}
+            className={cx('gt__barwrap', p.dragging && 'is-dragging', p.pushed && 'is-pushed')}
             style={{ left, width }}
           >
             <div

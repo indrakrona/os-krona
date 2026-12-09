@@ -4,6 +4,7 @@ import type { Filters, Folder, GroupBy, List, Member, Notice, Route, Space, Stat
 import { buildSeed, defaultStatuses, ME } from './data/seed';
 import { dueLabel, uid } from './lib/util';
 import type { SortBy } from './lib/view';
+import { cascadeShift } from './lib/deps';
 import { SERVER, del, get as apiGet, patch as apiPatch, post } from './lib/api';
 
 const safeStorage: StateStorage = {
@@ -428,7 +429,19 @@ export const useStore = create<Store>()(
           const now = new Date().toISOString();
           const activity = [...t.activity, ...notes.map((text) => ({ id: uid('a-'), actorId: s.meId, at: now, text }))];
           const watchers = patch.assignees ? Array.from(new Set([...t.watchers, ...patch.assignees])) : t.watchers;
-          return { tasks: s.tasks.map((x) => (x.id === id ? { ...x, ...patch, watchers, activity } : x)) };
+          let tasks = s.tasks.map((x) => (x.id === id ? { ...x, ...patch, watchers, activity } : x));
+          if ('startDate' in patch || 'dueDate' in patch) {
+            // Push the tasks waiting on this one (the server does the same and sends its copies).
+            const moved = cascadeShift(tasks, id, { startDate: patch.startDate !== undefined ? patch.startDate : t.startDate, dueDate: patch.dueDate !== undefined ? patch.dueDate : t.dueDate }, (x) => can(levelOf(s, x.listId), 'edit'));
+            if (moved.size) {
+              tasks = tasks.map((x) => {
+                const m = moved.get(x.id);
+                return m ? { ...x, startDate: m.startDate, dueDate: m.dueDate, activity: [...x.activity, { id: uid('a-'), actorId: s.meId, at: now, text: `moved it ${m.days} ${m.days === 1 ? 'day' : 'days'} later, because ${m.because} it waits on moved` }] } : x;
+              });
+              setTimeout(() => get().toast(`Also moved ${moved.size} ${moved.size === 1 ? 'task' : 'tasks'} that ${moved.size === 1 ? 'waits' : 'wait'} on this`), 0);
+            }
+          }
+          return { tasks };
         });
         if (!SERVER) return;
         const t = get().tasks.find((x) => x.id === id);

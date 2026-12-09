@@ -834,7 +834,8 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .gt__h--r { right: 0; }
 .gt__bar.is-editable:hover .gt__h::after { content: ''; position: absolute; top: 25%; bottom: 25%; left: 3px; width: 2px; background: rgba(255,255,255,.85); }
 .gt__linker { position: absolute; right: -16px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--text-2); background: var(--bg); cursor: crosshair; opacity: 0; transition: opacity .12s; z-index: 2; }
-.gt__row:hover .gt__linker, .gt.is-dragging .gt__linker { opacity: 1; }
+.gt__row:hover .gt__linker, .gt.is-linking .gt__linker { opacity: 1; }
+.gt.is-dragging:not(.is-linking) .gt__linker { opacity: 0; }
 .gt__barwrap.is-dragging { z-index: 4; }
 .gt__barwrap.is-dragging .gt__bar { outline: 2px solid var(--text); }
 .gt__links { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; }
@@ -846,3 +847,4 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .gt__linkpop { position: absolute; z-index: 7; transform: translate(-50%, -120%); background: var(--bg); border: 1px solid var(--line); box-shadow: 0 6px 20px rgba(0,0,0,.12); }
 .gt__empty { position: sticky; left: 0; padding: 40px 28px; color: var(--muted); }
 @media (max-width: 720px) { .gt-bar { padding: 10px 16px; } .gt-hint { display: none; } }
+.gt__barwrap.is-pushed .gt__bar { outline: 1px dashed var(--text-2); outline-offset: 1px; }

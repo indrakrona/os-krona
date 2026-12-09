@@ -11,6 +11,10 @@ import { cleanId, describeChange, mapStatus, statusesForList, uid } from '../dom
 import type { ChecklistItem, FieldValue, Priority, Task } from '../domain/types';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const dayMs = 864e5;
+const toDay = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+const addDays = (d: string, n: number) => new Date(toDay(d) + n * dayMs).toISOString().slice(0, 10);
+const daysBetween = (a: string, b: string) => Math.round((toDay(b) - toDay(a)) / dayMs);
 const PRIORITIES = ['urgent', 'high', 'normal', 'low'];
 
 type Patch = Partial<Pick<Task, 'name' | 'description' | 'statusId' | 'assignees' | 'priority' | 'startDate' | 'dueDate' | 'tags' | 'fields' | 'checklist' | 'position' | 'waitingOn'>>;
@@ -191,7 +195,45 @@ export class TasksService {
     await this.db.update(schema.tasks).set({ ...p, watchers, updatedAt: new Date().toISOString() }).where(eq(schema.tasks.id, id));
     await this.log(me.workspaceId, id, me.id, lines);
     await this.fanOut(me, row, before, p, sts);
-    return this.broadcast(id);
+    const out = await this.broadcast(id);
+    if ('startDate' in p || 'dueDate' in p) await this.shiftDependents(me, ctx, id);
+    return out;
+  }
+
+  /**
+   * Keep dependencies in order: a task waiting on this one that would start on or before this one's due date
+   * moves later (start and due together) to start the day after, and so on down the chain. Tasks only move
+   * later, never earlier, and only where this person may edit them.
+   */
+  private async shiftDependents(me: MemberRow, ctx: Ctx, rootId: string) {
+    const all = await this.db
+      .select({ id: schema.tasks.id, key: schema.tasks.key, listId: schema.tasks.listId, startDate: schema.tasks.startDate, dueDate: schema.tasks.dueDate, waitingOn: schema.tasks.waitingOn })
+      .from(schema.tasks)
+      .where(and(eq(schema.tasks.workspaceId, me.workspaceId), isNull(schema.tasks.deletedAt)));
+    const byId = new Map(all.map((t) => [t.id, t]));
+    const moved = new Set<string>();
+    const queue = [rootId];
+    for (let guard = 0; queue.length && guard < 2000; guard++) {
+      const cur = byId.get(queue.shift()!);
+      const end = cur && (cur.dueDate ?? cur.startDate);
+      if (!cur || !end) continue;
+      for (const dep of all) {
+        if (!(dep.waitingOn ?? []).includes(cur.id)) continue;
+        const start = dep.startDate ?? dep.dueDate;
+        if (!start || start > end) continue;
+        const lvl = this.access.level(ctx, 'list', dep.listId);
+        if (lvl !== 'edit' && lvl !== 'full') continue;
+        const days = daysBetween(start, end) + 1;
+        const next = { startDate: dep.startDate ? addDays(dep.startDate, days) : null, dueDate: dep.dueDate ? addDays(dep.dueDate, days) : null };
+        await this.db.update(schema.tasks).set({ ...next, updatedAt: new Date().toISOString() }).where(eq(schema.tasks.id, dep.id));
+        await this.log(me.workspaceId, dep.id, me.id, [`moved it ${days} ${days === 1 ? 'day' : 'days'} later, because KR-${cur.key} it waits on moved`]);
+        Object.assign(dep, next);
+        moved.add(dep.id);
+        queue.push(dep.id);
+      }
+    }
+    for (const id of moved) await this.broadcast(id);
+    return moved.size;
   }
 
   private async fanOut(me: MemberRow, row: TaskRow, before: Task, p: Patch, sts: { id: string; name: string }[]) {

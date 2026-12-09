@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { schema, type DB } from '../db';
 import { MEMBER_COLORS, initialsOf, uid } from '../domain/logic';
 import { localNow } from '../core/digest.service';
@@ -30,6 +30,8 @@ interface CuTask {
   due_date?: string | null;
   start_date?: string | null;
   custom_fields?: { id: string; value?: unknown }[];
+  /** task_id waits on depends_on (depends_on must finish first). */
+  dependencies?: { task_id: string; depends_on: string; type?: number }[];
 }
 interface CuComment { id: string; comment_text: string; user?: { id: number; email?: string }; date?: string }
 
@@ -53,7 +55,9 @@ const ext = (id: string | number) => `cu:${id}`;
  * Safe to run again: everything is matched by its ClickUp id and updated in place.
  */
 export class ClickUpImporter {
-  counts: Record<string, number> = { spaces: 0, folders: 0, lists: 0, tasks: 0, comments: 0, members: 0, requests: 0 };
+  counts: Record<string, number> = { spaces: 0, folders: 0, lists: 0, tasks: 0, comments: 0, dependencies: 0, members: 0, requests: 0 };
+  /** ClickUp dependencies seen while importing, linked once every task exists. */
+  private deps: { task: string; dependsOn: string }[] = [];
   private memberByCu = new Map<number, string>();
   private memberByEmail = new Map<string, string>();
 
@@ -253,7 +257,52 @@ export class ClickUpImporter {
         this.log(`  ${list.name}: ${n} tasks`);
       }
     }
+    await this.linkDependencies();
     return this.counts;
+  }
+
+  /** Turn ClickUp "waiting on" links into K-OS dependencies. Links to tasks outside the import, or that would loop, are skipped. */
+  private async linkDependencies() {
+    if (!this.deps.length) return;
+    const rows = await this.db
+      .select({ id: schema.tasks.id, externalId: schema.tasks.externalId, waitingOn: schema.tasks.waitingOn })
+      .from(schema.tasks)
+      .where(and(eq(schema.tasks.workspaceId, this.workspaceId), isNull(schema.tasks.deletedAt)));
+    const byExt = new Map(rows.filter((r) => r.externalId).map((r) => [r.externalId!, r]));
+    const waits = new Map(rows.map((r) => [r.id, [...(r.waitingOn ?? [])]]));
+    const reaches = (from: string, target: string) => {
+      const seen = new Set<string>();
+      const stack = [from];
+      while (stack.length) {
+        const cur = stack.pop()!;
+        if (cur === target) return true;
+        if (seen.has(cur)) continue;
+        seen.add(cur);
+        stack.push(...(waits.get(cur) ?? []));
+      }
+      return false;
+    };
+    const changed = new Set<string>();
+    let skipped = 0;
+    for (const d of this.deps) {
+      const task = byExt.get(ext(d.task));
+      const first = byExt.get(ext(d.dependsOn));
+      if (!task || !first || task.id === first.id) {
+        skipped++;
+        continue;
+      }
+      const list = waits.get(task.id)!;
+      if (list.includes(first.id)) continue;
+      if (reaches(first.id, task.id)) {
+        skipped++;
+        continue;
+      }
+      list.push(first.id);
+      changed.add(task.id);
+      this.counts.dependencies++;
+    }
+    for (const id of changed) await this.db.update(schema.tasks).set({ waitingOn: waits.get(id)! }).where(eq(schema.tasks.id, id));
+    this.log(`Dependencies: ${this.counts.dependencies} linked${skipped ? `, ${skipped} skipped (the other task was not imported)` : ''}`);
   }
 
   private async tasks(cuListId: string, listId: string, statuses: Status[], fields: CuField[], opts: ImportOptions) {
@@ -305,6 +354,7 @@ export class ClickUpImporter {
         createdBy: this.who(t.creator) ?? this.actorId,
       });
       idByCu.set(t.id, id);
+      for (const d of t.dependencies ?? []) if (d.task_id && d.depends_on) this.deps.push({ task: d.task_id, dependsOn: d.depends_on });
       if (!prev) {
         this.counts.tasks++;
         await this.db.insert(schema.activity).values({ id: uid('a-'), workspaceId: this.workspaceId, taskId: id, actorId: this.actorId, text: `imported this task from ClickUp${t.custom_id ? ` (${t.custom_id})` : ''}` });

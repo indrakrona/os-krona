@@ -138,3 +138,4 @@ export function patchForGroup(s: Store, t: Task, g: Group, fromValue?: string | 
   }
   return null;
 }
+

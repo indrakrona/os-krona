@@ -35,6 +35,7 @@ export function fakeClickUp(): Fetch {
         {
           id: 'T1',
           custom_id: 'KRN-12',
+          dependencies: [{ task_id: 'T3', depends_on: 'T1', type: 1 }],
           name: 'Hanwa launch reel',
           text_content: 'Hook in 2 seconds',
           parent: null,
@@ -55,7 +56,7 @@ export function fakeClickUp(): Fetch {
     },
     '/list/L2/task?archived=false&subtasks=true&include_closed=true&page=0': {
       last_page: true,
-      tasks: [{ id: 'T3', name: 'Renew licences', parent: null, status: { status: 'complete', type: 'closed' }, assignees: [{ id: 12, email: 'dimas@krona.co.id' }], custom_fields: [] }],
+      tasks: [{ id: 'T3', name: 'Renew licences', parent: null, status: { status: 'complete', type: 'closed' }, assignees: [{ id: 12, email: 'dimas@krona.co.id' }], custom_fields: [], dependencies: [{ task_id: 'T3', depends_on: 'T1', type: 0 }, { task_id: 'T3', depends_on: 'NOT-IMPORTED', type: 0 }] }],
     },
     '/task/T1/comment': { comments: [{ id: 'c1', comment_text: 'Client wants a faster cut', user: { id: 12, email: 'dimas@krona.co.id' }, date: String(Date.UTC(2026, 10, 2)) }] },
     '/task/T2/comment': { comments: [] },

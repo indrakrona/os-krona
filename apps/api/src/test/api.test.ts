@@ -297,6 +297,9 @@ test('ClickUp import brings spaces, statuses, fields, tasks, subtasks and commen
   const child = b.tasks.find((t: { name: string }) => t.name === 'Storyboard');
   assert.equal(child.parentId, parent.id);
   assert.equal(list.statuses.find((s: { id: string }) => s.id === parent.statusId).name, 'Designing');
+  const renew = b.tasks.find((t: { name: string }) => t.name === 'Renew licences');
+  assert.deepEqual(renew.waitingOn, [parent.id], 'ClickUp dependencies come across, once, and links to tasks not imported are skipped');
+  assert.equal(job.counts.dependencies, 1);
   assert.deepEqual(parent.assignees, [ids.member]);
   assert.equal(parent.priority, 'high');
   assert.equal(parent.dueDate, '2026-12-20');
@@ -619,4 +622,31 @@ test('dependencies: tasks can wait on others, without loops', async () => {
   assert.deepEqual(edit.waitingOn, [a.id]);
   assert.ok(edit.activity.some((x: { text: string }) => /now waits on KR-\d+ Shoot/.test(x.text)));
   assert.equal((await owner.patch(`/api/tasks/${c.id}`, { waitingOn: [] })).status, 200);
+});
+
+test('moving a task later pushes the tasks waiting on it, down the chain', async () => {
+  const list = (await owner.get('/api/bootstrap')).body.lists[0].id;
+  const mk = async (name: string, startDate: string, dueDate: string, waitingOn: string[] = []) => {
+    const t = (await owner.post('/api/tasks', { listId: list, name, startDate, dueDate })).body;
+    if (waitingOn.length) await owner.patch(`/api/tasks/${t.id}`, { waitingOn });
+    return t.id as string;
+  };
+  const shoot = await mk('Shoot day', '2027-02-01', '2027-02-03');
+  const edit = await mk('Edit cut', '2027-02-04', '2027-02-08', [shoot]);
+  const deliver = await mk('Deliver', '2027-02-09', '2027-02-09', [edit]);
+  const loose = await mk('Unrelated', '2027-02-02', '2027-02-02');
+  const far = await mk('Plenty of slack', '2027-03-01', '2027-03-05', [shoot]);
+
+  assert.equal((await owner.patch(`/api/tasks/${shoot}`, { dueDate: '2027-02-05' })).status, 200);
+  const get = async () => new Map(((await owner.get('/api/bootstrap')).body.tasks as { id: string; startDate: string; dueDate: string; activity: { text: string }[] }[]).map((t) => [t.id, t]));
+  let t = await get();
+  assert.deepEqual([t.get(edit)!.startDate, t.get(edit)!.dueDate], ['2027-02-06', '2027-02-10'], 'moved 2 days, keeping its length');
+  assert.deepEqual([t.get(deliver)!.startDate, t.get(deliver)!.dueDate], ['2027-02-11', '2027-02-11'], 'and the next one in the chain');
+  assert.equal(t.get(loose)!.startDate, '2027-02-02', 'unrelated tasks stay');
+  assert.equal(t.get(far)!.startDate, '2027-03-01', 'tasks with room to spare stay');
+  assert.ok(t.get(edit)!.activity.some((a) => /moved it 2 days later, because KR-\d+ it waits on moved/.test(a.text)));
+
+  await owner.patch(`/api/tasks/${shoot}`, { dueDate: '2027-02-02' });
+  t = await get();
+  assert.equal(t.get(edit)!.startDate, '2027-02-06', 'moving earlier never pulls others back');
 });
