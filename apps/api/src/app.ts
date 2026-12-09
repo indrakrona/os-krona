@@ -20,8 +20,10 @@ import { WorkspaceService } from './core/workspace.service';
 import { PeopleService } from './core/people.service';
 import { DigestService } from './core/digest.service';
 import { ImportService } from './importer/import.service';
-import { AttachmentsController, AuthController, DriveController, ImportController, StructureController, TasksController, WorkspaceController } from './controllers';
+import { AttachmentsController, AuthController, DashboardController, DriveController, TimeController, ImportController, StructureController, TasksController, WorkspaceController } from './controllers';
 import { AttachmentsService } from './core/attachments.service';
+import { TimeService } from './core/time.service';
+import { DashboardService } from './core/dashboard.service';
 import { DriveService } from './drive/drive.service';
 
 @Module({})
@@ -29,7 +31,7 @@ class AppModule {
   static with(db: DB): DynamicModule {
     return {
       module: AppModule,
-      controllers: [AuthController, WorkspaceController, StructureController, TasksController, ImportController, AttachmentsController, DriveController],
+      controllers: [AuthController, WorkspaceController, StructureController, TasksController, ImportController, AttachmentsController, DriveController, TimeController, DashboardController],
       providers: [
         { provide: DB_TOKEN, useFactory: () => db },
         { provide: APP_GUARD, useClass: AuthGuard },
@@ -47,6 +49,8 @@ class AppModule {
         ImportService,
         DriveService,
         AttachmentsService,
+        TimeService,
+        DashboardService,
       ],
     };
   }

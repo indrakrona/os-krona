@@ -165,6 +165,18 @@ export const tasks = pgTable(
     checklist: jsonb('checklist').notNull().$type<ChecklistItem[]>().default([]),
     /** Tasks that must finish before this one (Gantt dependencies). */
     waitingOn: jsonb('waiting_on').notNull().$type<string[]>().default([]),
+    // Delivery history, kept up to date as the task moves (feeds the dashboards).
+    /** First time the task entered an active status. */
+    startedAt: ts('started_at'),
+    /** When it last entered a done or closed status; cleared when reopened. */
+    closedAt: ts('closed_at'),
+    statusChangedAt: ts('status_changed_at'),
+    reopenCount: integer('reopen_count').notNull().default(0),
+    /** Times it went from a review status back to work. */
+    revisionCount: integer('revision_count').notNull().default(0),
+    /** Times the due date was pushed later, and by how many days in total. */
+    slipCount: integer('slip_count').notNull().default(0),
+    slipDays: integer('slip_days').notNull().default(0),
     position: doublePrecision('position').notNull().default(0),
     createdAt: ts('created_at').notNull().defaultNow(),
     createdBy: text('created_by').notNull(),
@@ -228,6 +240,23 @@ export const importJobs = pgTable('import_jobs', {
   startedAt: ts('started_at').notNull().defaultNow(),
   finishedAt: ts('finished_at'),
 });
+
+/** Time spent on tasks: a running timer (endedAt null) or a finished entry. */
+export const timeEntries = pgTable(
+  'time_entries',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    taskId: text('task_id').notNull(),
+    memberId: text('member_id').notNull(),
+    startedAt: ts('started_at').notNull(),
+    endedAt: ts('ended_at'),
+    minutes: integer('minutes').notNull().default(0),
+    note: text('note').notNull().default(''),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => ({ task: index('time_entries_task').on(t.taskId), member: index('time_entries_member').on(t.memberId, t.startedAt) }),
+);
 
 /** Files attached to tasks. Kept on the server until Google Drive has them (when Drive is connected). */
 export const attachments = pgTable(

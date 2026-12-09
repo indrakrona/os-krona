@@ -4,6 +4,7 @@ import { CalendarClock, CalendarDays, CircleDot, Flag, FolderInput, MoreHorizont
 import { useStore, levelOf, can } from '../store';
 import type { FieldDef, Task, FieldType } from '../types';
 import { Attachments, MAX_FILE, fileSize, uploadFile } from './Attachments';
+import { TimeTracker } from './TimeTracker';
 import { Dependencies } from './Dependencies';
 import { SERVER, del as apiDel } from '../lib/api';
 import { AssigneeControl, DueControl, FieldControl, PriorityControl, StatusControl } from './cells';
@@ -123,6 +124,7 @@ function PanelBody({ t, close }: { t: Task; close: () => void }) {
           {SERVER && <Attachments t={t} level={level} />}
           {!t.parentId && <Subtasks t={t} />}
           <Dependencies t={t} level={level} />
+          {SERVER && can(level, 'comment') && <TimeTracker t={t} />}
           <Checklist t={t} />
         </div>
         <Feed t={t} canComment={can(level, 'comment')} />

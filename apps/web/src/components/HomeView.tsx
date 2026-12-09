@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useStore, useMe } from '../store';
+import { useStore } from '../store';
 import type { Task } from '../types';
 import { isClosedish, statusOf } from '../lib/view';
 import { StatusControl, DueControl, PriorityControl } from './cells';
@@ -26,10 +26,9 @@ export function TaskLine({ t }: { t: Task }) {
   );
 }
 
-export function HomeView() {
+export function MyTasksView() {
   const s = useStore();
   const meId = s.meId;
-  const me = useMe();
   const T = today();
 
   const mine = useMemo(() => s.tasks.filter((t) => t.assignees.includes(meId) && !isClosedish(s, t)), [s.tasks, s.lists, s.spaces, s.folders, meId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -51,16 +50,7 @@ export function HomeView() {
     return b;
   }, [mine, T]);
 
-  const hour = new Date().getHours();
-  const greet = hour < 11 ? 'Good morning' : hour < 15 ? 'Good afternoon' : hour < 19 ? 'Good evening' : 'Working late';
   const unread = s.notices.filter((n) => !n.read);
-
-  // Open tasks per person, to see who is overloaded.
-  const load = s.members
-    .filter((m) => m.role !== 'guest')
-    .map((m) => ({ m, n: s.tasks.filter((t) => t.assignees.includes(m.id) && !isClosedish(s, t)).length }))
-    .sort((a, b) => b.n - a.n);
-  const maxLoad = Math.max(1, ...load.map((l) => l.n));
 
   const sections: [keyof typeof buckets, string][] = [
     ['overdue', 'Overdue'],
@@ -72,7 +62,7 @@ export function HomeView() {
 
   return (
     <>
-      <TopShell route={{ kind: 'home' }} title={`${greet}, ${me.name.split(' ')[0]}`} />
+      <TopShell route={{ kind: 'mytasks' }} title="My tasks" />
       <div className="content">
         <div className="home">
           <div>
@@ -122,17 +112,6 @@ export function HomeView() {
                 );
               })}
               {!unread.length && <p className="muted" style={{ padding: '12px 0', margin: 0, fontSize: 13 }}>You're all caught up.</p>}
-            </div>
-            <h3>Open tasks per person</h3>
-            <div className="box">
-              {load.map(({ m, n }) => (
-                <div className="load-row" key={m.id}>
-                  <Avatar m={m} size="sm" />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
-                  <span className="bar"><i style={{ width: `${(n / maxLoad) * 100}%` }} /></span>
-                  <span className="n">{n}</span>
-                </div>
-              ))}
             </div>
           </aside>
         </div>

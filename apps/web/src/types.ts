@@ -120,6 +120,8 @@ export interface Task {
   attachments?: Attachment[];
   /** Ids of tasks that must finish before this one can (dependencies). */
   waitingOn?: string[];
+  /** Minutes tracked on this task, by everyone. */
+  timeSpent?: number;
   position: number;
   createdAt: string;
   createdBy: string;
@@ -152,6 +154,9 @@ export type GroupBy = 'status' | 'assignee' | 'priority' | 'none';
 
 export type Route =
   | { kind: 'home' }
+  | { kind: 'mytasks' }
+  | { kind: 'company' }
+  | { kind: 'settings' }
   | { kind: 'inbox' }
   | { kind: 'everything' }
   | { kind: 'people' }

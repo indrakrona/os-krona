@@ -29,6 +29,9 @@ interface CuTask {
   priority?: { priority: string } | null;
   due_date?: string | null;
   start_date?: string | null;
+  date_closed?: string | null;
+  date_done?: string | null;
+  date_updated?: string | null;
   custom_fields?: { id: string; value?: unknown }[];
   /** task_id waits on depends_on (depends_on must finish first). */
   dependencies?: { task_id: string; depends_on: string; type?: number }[];
@@ -351,6 +354,8 @@ export class ClickUpImporter {
         checklist: (t.checklists ?? []).flatMap((c) => c.items.map((i) => ({ id: uid('c-'), text: (t.checklists!.length > 1 ? `${c.name}: ` : '') + i.name, done: !!i.resolved }))),
         position: Number(t.orderindex ?? 0) || 0,
         createdAt: t.date_created ? new Date(Number(t.date_created)).toISOString() : new Date().toISOString(),
+        closedAt: ['done', 'closed'].includes(st.group) ? new Date(Number(t.date_done ?? t.date_closed ?? t.date_updated ?? Date.now())).toISOString() : null,
+        statusChangedAt: t.date_updated ? new Date(Number(t.date_updated)).toISOString() : new Date().toISOString(),
         createdBy: this.who(t.creator) ?? this.actorId,
       });
       idByCu.set(t.id, id);

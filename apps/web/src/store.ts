@@ -57,6 +57,7 @@ export interface Bootstrap {
   levels: Record<string, Level | null>;
   grants: Grant[];
   nextKey: number;
+  timer?: Timer | null;
 }
 
 interface Data {
@@ -76,6 +77,14 @@ interface Data {
   teams: Team[];
   /** Whether the server can send email (SMTP set up). When not, invitation and reset links are shown to copy. */
   mailOn: boolean;
+  /** My running timer, if any. */
+  timer: Timer | null;
+}
+
+export interface Timer {
+  id: string;
+  taskId: string;
+  startedAt: string;
 }
 
 interface UI {
@@ -135,6 +144,8 @@ interface Actions {
   removeTasksLocal: (ids: string[]) => void;
   addNotice: (n: Notice) => void;
   setOnline: (v: boolean) => void;
+  startTimer: (taskId: string) => Promise<void>;
+  stopTimer: () => Promise<void>;
 }
 
 export type Store = Data & UI & Actions;
@@ -202,8 +213,8 @@ const initialUI = (): UI => ({
 
 const initialData = (): Data =>
   SERVER
-    ? { members: [], spaces: [], folders: [], lists: [], tasks: [], notices: [], nextKey: 1, meId: '', workspaceName: '', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [], teams: [], mailOn: false }
-    : { ...buildSeed(), meId: ME, workspaceName: 'Krona', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [], teams: [], mailOn: false };
+    ? { members: [], spaces: [], folders: [], lists: [], tasks: [], notices: [], nextKey: 1, meId: '', workspaceName: '', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [], teams: [], mailOn: false, timer: null }
+    : { ...buildSeed(), meId: ME, workspaceName: 'Krona', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [], teams: [], mailOn: false, timer: null };
 
 /* ---------------------------------------------------------------- server sync */
 
@@ -544,6 +555,7 @@ export const useStore = create<Store>()(
             grants: b.grants,
             teams: b.teams ?? [],
             mailOn: !!b.workspace.mail,
+            timer: b.timer ?? null,
             route: exists(s.route) ? s.route : { kind: 'home' },
             openTaskId: s.openTaskId && (b.tasks.some((t) => t.id === s.openTaskId) || drafts.has(s.openTaskId)) ? s.openTaskId : null,
             favorites: s.favorites.filter((f) => b.lists.some((l) => l.id === f)),
@@ -564,6 +576,24 @@ export const useStore = create<Store>()(
       removeTasksLocal: (ids) => set((s) => ({ tasks: s.tasks.filter((t) => !ids.includes(t.id) && !(t.parentId && ids.includes(t.parentId))), openTaskId: s.openTaskId && ids.includes(s.openTaskId) ? null : s.openTaskId })),
       addNotice: (n) => set((s) => (s.notices.some((x) => x.id === n.id) ? {} : { notices: [n, ...s.notices] })),
       setOnline: (v) => set({ online: v }),
+      startTimer: async (taskId) => {
+        try {
+          const t = await post<Timer>('/api/time/start', { taskId });
+          set({ timer: t });
+        } catch (e) {
+          get().toast((e as Error).message);
+        }
+      },
+      stopTimer: async () => {
+        const was = get().timer;
+        set({ timer: null });
+        try {
+          await post('/api/time/stop');
+        } catch (e) {
+          set({ timer: was });
+          get().toast((e as Error).message);
+        }
+      },
     }),
     {
       name: SERVER ? 'k-os-server-v1' : 'k-os-v1',

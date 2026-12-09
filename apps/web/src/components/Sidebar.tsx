@@ -1,11 +1,12 @@
 import { useState, type MouseEvent } from 'react';
-import { ChevronRight, Folder as FolderIcon, Home, Inbox, Layers, Lock, MoreHorizontal, Plus, Search, Settings, Star, RotateCcw, Users, Download, LogOut, WifiOff, HardDrive } from 'lucide-react';
+import { ChevronRight, ChevronsUpDown, Folder as FolderIcon, Home, Inbox, Layers, Lock, MoreHorizontal, Plus, Search, Star, RotateCcw, Users, Download, LogOut, WifiOff, HardDrive, ListChecks, BarChart3, UserRound } from 'lucide-react';
 import { useStore, useMe, isAdmin, levelOf, can } from '../store';
-import { SERVER, patch as apiPatch, post } from '../lib/api';
+import { SERVER, post } from '../lib/api';
 import { useDialog } from './Dialogs';
 import { Avatar, MenuItem, Popover, usePopover } from './ui';
 import type { List, Route } from '../types';
 import { cx } from '../lib/util';
+import { TimerPill } from './TimeTracker';
 import { isClosedish } from '../lib/view';
 
 function useOpenCount() {
@@ -69,7 +70,10 @@ export function Sidebar() {
         </button>
         <nav className="side__scroll">
           <button className={cx('nav-item', s.route.kind === 'home' && 'is-on')} onClick={() => go({ kind: 'home' })}>
-            <Home className="ic" /> My work
+            <Home className="ic" /> Home
+          </button>
+          <button className={cx('nav-item', s.route.kind === 'mytasks' && 'is-on')} onClick={() => go({ kind: 'mytasks' })}>
+            <ListChecks className="ic" /> My tasks
           </button>
           <button className={cx('nav-item', s.route.kind === 'inbox' && 'is-on')} onClick={() => go({ kind: 'inbox' })}>
             <Inbox className="ic" /> Inbox
@@ -78,19 +82,9 @@ export function Sidebar() {
           <button className={cx('nav-item', s.route.kind === 'everything' && 'is-on')} onClick={() => go({ kind: 'everything' })}>
             <Layers className="ic" /> Everything
           </button>
-          {SERVER && (
-            <button className={cx('nav-item', s.route.kind === 'people' && 'is-on')} onClick={() => go({ kind: 'people' })}>
-              <Users className="ic" /> People
-            </button>
-          )}
-          {SERVER && admin && (
-            <button className={cx('nav-item', s.route.kind === 'import' && 'is-on')} onClick={() => go({ kind: 'import' })}>
-              <Download className="ic" /> Import from ClickUp
-            </button>
-          )}
-          {SERVER && admin && (
-            <button className={cx('nav-item', s.route.kind === 'drive' && 'is-on')} onClick={() => go({ kind: 'drive' })}>
-              <HardDrive className="ic" /> Google Drive
+          {SERVER && me.role === 'owner' && (
+            <button className={cx('nav-item', s.route.kind === 'company' && 'is-on')} onClick={() => go({ kind: 'company' })}>
+              <BarChart3 className="ic" /> Company
             </button>
           )}
 
@@ -183,30 +177,44 @@ export function Sidebar() {
             );
           })}
         </nav>
-        <div className="side__foot">
+        {SERVER && <TimerPill />}
+        <button className={cx('side__foot', settings.open && 'is-open')} onClick={(e) => settings.toggle(e.currentTarget)} aria-label="Profile and settings" aria-haspopup="menu" aria-expanded={settings.open}>
           <Avatar m={me} size="lg" />
-          <div className="who">
+          <span className="who">
             <b>{me?.name}</b>
             <span>{SERVER ? `${me.role[0]?.toUpperCase()}${me.role.slice(1)} · ${s.workspaceName}` : 'Owner · sample data'}</span>
-          </div>
+          </span>
           {!s.online && <span title="Reconnecting to the server" style={{ color: 'var(--coral)', display: 'grid' }}><WifiOff className="ic" /></span>}
-          <button onClick={(e) => settings.toggle(e.currentTarget)} aria-label="Settings">
-            <Settings className="ic" />
-          </button>
-        </div>
+          <ChevronsUpDown className="ic side__foot-ic" />
+        </button>
       </aside>
 
       {settings.open && settings.rect && (
-        <Popover rect={settings.rect} onClose={settings.close} width={260}>
+        <Popover rect={settings.rect} onClose={settings.close} width={272}>
           {SERVER ? (
             <>
-              <div className="pop__title">Email me</div>
-              <MenuItem checked={s.profile.notifyEmail} onClick={() => { const v = !s.profile.notifyEmail; useStore.setState({ profile: { ...s.profile, notifyEmail: v } }); apiPatch('/api/me', { notifyEmail: v }).catch((e) => s.toast(e.message)); }}>
-                When I am assigned or mentioned
+              <div className="pmenu__me">
+                <b>{me.name}</b>
+                <span>{me.email}</span>
+              </div>
+              <div className="sep" />
+              <MenuItem onClick={() => { go({ kind: 'settings' }); settings.close(); }}>
+                <UserRound className="ic" /> Profile and settings
               </MenuItem>
-              <MenuItem checked={s.profile.notifyDigest} onClick={() => { const v = !s.profile.notifyDigest; useStore.setState({ profile: { ...s.profile, notifyDigest: v } }); apiPatch('/api/me', { notifyDigest: v }).catch((e) => s.toast(e.message)); }}>
-                A morning summary of my day
+              <MenuItem onClick={() => { go({ kind: 'people' }); settings.close(); }}>
+                <Users className="ic" /> {admin ? 'People and teams' : 'Team directory'}
               </MenuItem>
+              {admin && (
+                <>
+                  <div className="pop__title">Workspace setup</div>
+                  <MenuItem onClick={() => { go({ kind: 'drive' }); settings.close(); }}>
+                    <HardDrive className="ic" /> Google Drive
+                  </MenuItem>
+                  <MenuItem onClick={() => { go({ kind: 'import' }); settings.close(); }}>
+                    <Download className="ic" /> Import from ClickUp
+                  </MenuItem>
+                </>
+              )}
               <div className="sep" />
               <MenuItem onClick={() => { post('/api/auth/logout').finally(() => location.assign('/')); }}>
                 <LogOut className="ic" /> Sign out

@@ -110,3 +110,38 @@ export const MEMBER_COLORS = ['#3b6fd8', '#1f9aa3', '#7b5cd6', '#d8912b', '#2f9e
 export const LEVELS = ['view', 'comment', 'edit', 'full'] as const;
 export type Level = (typeof LEVELS)[number];
 export const atLeast = (have: Level | null, need: Level) => !!have && LEVELS.indexOf(have) >= LEVELS.indexOf(need);
+
+const DONE_GROUPS = ['done', 'closed'];
+export const isReviewStatus = (s?: Status) => !!s && /review|approv/i.test(s.name);
+/** "Waiting for client", "Client review", "Waiting on client approval"… */
+export const isClientWaitStatus = (s?: Status) => !!s && /client|klien/i.test(s.name);
+
+/** How a status or due-date change updates a task's delivery history. */
+export function historyChange(
+  before: { statusId: string; dueDate: string | null; startedAt: string | null; reopenCount: number; revisionCount: number; slipCount: number; slipDays: number },
+  next: { statusId?: string; dueDate?: string | null },
+  sts: Status[],
+  now: string,
+) {
+  const out: Partial<{ startedAt: string; closedAt: string | null; statusChangedAt: string; reopenCount: number; revisionCount: number; slipCount: number; slipDays: number }> = {};
+  if (next.statusId && next.statusId !== before.statusId) {
+    const was = sts.find((s) => s.id === before.statusId);
+    const to = sts.find((s) => s.id === next.statusId);
+    const wasDone = !!was && DONE_GROUPS.includes(was.group);
+    const isDone = !!to && DONE_GROUPS.includes(to.group);
+    out.statusChangedAt = now;
+    if (isDone && !wasDone) out.closedAt = now;
+    if (!isDone && wasDone) {
+      out.closedAt = null;
+      out.reopenCount = before.reopenCount + 1;
+    }
+    if (to?.group === 'active' && !before.startedAt) out.startedAt = now;
+    if (isDone && !before.startedAt) out.startedAt = now;
+    if (isReviewStatus(was) && !isReviewStatus(to) && !isDone) out.revisionCount = before.revisionCount + 1;
+  }
+  if (next.dueDate && before.dueDate && next.dueDate > before.dueDate) {
+    out.slipCount = before.slipCount + 1;
+    out.slipDays = before.slipDays + Math.round((Date.parse(next.dueDate) - Date.parse(before.dueDate)) / 864e5);
+  }
+  return out;
+}

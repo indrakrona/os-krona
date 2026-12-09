@@ -9,7 +9,10 @@ import { DriveView } from './components/DriveView';
 import type { Route } from './types';
 import { Sidebar } from './components/Sidebar';
 import { LocationView } from './components/LocationView';
-import { HomeView } from './components/HomeView';
+import { MyTasksView } from './components/HomeView';
+import { PersonalDashboard } from './components/PersonalDashboard';
+import { CompanyDashboard } from './components/CompanyDashboard';
+import { SettingsView } from './components/SettingsView';
 import { InboxView } from './components/InboxView';
 import { TaskPanel } from './components/TaskPanel';
 import { SearchPalette } from './components/SearchPalette';
@@ -22,7 +25,7 @@ function routeToHash(r: Route): string {
 function hashToRoute(h: string): Route | null {
   const v = h.replace(/^#/, '');
   if (!v) return null;
-  if (v === 'home' || v === 'inbox' || v === 'everything' || v === 'people' || v === 'import' || v === 'drive') return { kind: v };
+  if (v === 'home' || v === 'mytasks' || v === 'company' || v === 'settings' || v === 'inbox' || v === 'everything' || v === 'people' || v === 'import' || v === 'drive') return { kind: v };
   const i = v.indexOf('-');
   if (i < 0) return null;
   const kind = v.slice(0, i);
@@ -36,6 +39,7 @@ function exists(r: Route) {
   if (r.kind === 'list') return s.lists.some((l) => l.id === r.id);
   if (r.kind === 'folder') return s.folders.some((l) => l.id === r.id);
   if (r.kind === 'space') return s.spaces.some((l) => l.id === r.id);
+  if (r.kind === 'company') return s.members.find((m) => m.id === s.meId)?.role === 'owner';
   return true;
 }
 
@@ -137,7 +141,7 @@ export function App() {
     <div className="app">
       <Sidebar />
       <main className="main">
-        {route.kind === 'home' ? <HomeView /> : route.kind === 'inbox' ? <InboxView /> : route.kind === 'people' ? <PeopleView /> : route.kind === 'import' ? <ImportView /> : route.kind === 'drive' ? <DriveView /> : <LocationView route={route} />}
+        {route.kind === 'home' ? (SERVER ? <PersonalDashboard /> : <MyTasksView />) : route.kind === 'mytasks' ? <MyTasksView /> : route.kind === 'company' ? <CompanyDashboard /> : route.kind === 'settings' ? <SettingsView /> : route.kind === 'inbox' ? <InboxView /> : route.kind === 'people' ? <PeopleView /> : route.kind === 'import' ? <ImportView /> : route.kind === 'drive' ? <DriveView /> : <LocationView route={route} />}
       </main>
       <TaskPanel />
       {searchOpen && <SearchPalette />}

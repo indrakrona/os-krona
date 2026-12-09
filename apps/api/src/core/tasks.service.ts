@@ -7,7 +7,7 @@ import { DataService } from './data.service';
 import { NotifyService } from './notify.service';
 import { RealtimeGateway } from './realtime.gateway';
 import { DriveService } from '../drive/drive.service';
-import { cleanId, describeChange, mapStatus, statusesForList, uid } from '../domain/logic';
+import { cleanId, describeChange, historyChange, mapStatus, statusesForList, uid } from '../domain/logic';
 import type { ChecklistItem, FieldValue, Priority, Task } from '../domain/types';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -148,6 +148,9 @@ export class TasksService {
       checklist: p.checklist ?? [],
       position: p.position ?? Number(siblings[0]?.max ?? 0) + 1024,
       createdBy: me.id,
+      statusChangedAt: new Date().toISOString(),
+      ...(['done', 'closed'].includes(sts.find((x) => x.id === (p.statusId ?? sts[0].id))?.group ?? '') ? { closedAt: new Date().toISOString(), startedAt: new Date().toISOString() } : {}),
+      ...(sts.find((x) => x.id === (p.statusId ?? sts[0].id))?.group === 'active' ? { startedAt: new Date().toISOString() } : {}),
     };
     await this.db.insert(schema.tasks).values(row);
     await this.log(me.workspaceId, id, me.id, ['created this task']);
@@ -192,7 +195,9 @@ export class TasksService {
     const lines = [...describeChange(before, p, sts, await this.members(me.workspaceId)), ...depLines];
     const watchers = p.assignees ? [...new Set([...row.watchers, ...p.assignees])] : row.watchers;
     if (p.name === '') delete p.name;
-    await this.db.update(schema.tasks).set({ ...p, watchers, updatedAt: new Date().toISOString() }).where(eq(schema.tasks.id, id));
+    const now = new Date().toISOString();
+    const hist = historyChange(row, p, sts, now);
+    await this.db.update(schema.tasks).set({ ...p, ...hist, watchers, updatedAt: now }).where(eq(schema.tasks.id, id));
     await this.log(me.workspaceId, id, me.id, lines);
     await this.fanOut(me, row, before, p, sts);
     const out = await this.broadcast(id);

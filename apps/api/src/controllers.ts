@@ -15,6 +15,8 @@ import { MailService } from './core/mail.service';
 import { ImportService } from './importer/import.service';
 import { AttachmentsService, MAX_UPLOAD, type Uploaded } from './core/attachments.service';
 import { DriveService, uploadDir } from './drive/drive.service';
+import { TimeService } from './core/time.service';
+import { DashboardService } from './core/dashboard.service';
 import { config } from './core/base';
 import { uid } from './domain/logic';
 import type { LocType } from './core/access.service';
@@ -352,5 +354,52 @@ export class DriveController {
     if (me.role !== 'owner' && me.role !== 'admin') throw fail(403, 'Only owners and admins can do this');
     this.d.kick(me.workspaceId, 0);
     return { ok: true };
+  }
+}
+
+@Controller('api')
+export class TimeController {
+  constructor(private t: TimeService) {}
+
+  @Post('time/start')
+  @HttpCode(200)
+  start(@Me() me: MemberRow, @Body() b: B) {
+    return this.t.start(me, str(b.taskId, 64));
+  }
+
+  @Post('time/stop')
+  @HttpCode(200)
+  stop(@Me() me: MemberRow) {
+    return this.t.stop(me);
+  }
+
+  @Get('tasks/:id/time')
+  list(@Me() me: MemberRow, @Param('id') id: string) {
+    return this.t.list(me, id);
+  }
+
+  @Post('tasks/:id/time')
+  add(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) {
+    return this.t.add(me, id, b);
+  }
+
+  @Delete('time/:id')
+  remove(@Me() me: MemberRow, @Param('id') id: string) {
+    return this.t.remove(me, id);
+  }
+}
+
+@Controller('api/dashboard')
+export class DashboardController {
+  constructor(private d: DashboardService) {}
+
+  @Get('me')
+  personal(@Me() me: MemberRow) {
+    return this.d.personal(me);
+  }
+
+  @Get('company')
+  company(@Me() me: MemberRow) {
+    return this.d.company(me);
   }
 }

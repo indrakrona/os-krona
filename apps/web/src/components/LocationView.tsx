@@ -40,6 +40,7 @@ export function Crumbs({ route }: { route: Route }) {
     const sp = s.spaces.find((x) => x.id === f?.spaceId);
     if (sp) parts.push({ label: sp.name, to: { kind: 'space', id: sp.id } });
   } else if (route.kind === 'space') parts.push({ label: 'Spaces', to: { kind: 'everything' } });
+  else if (['settings', 'people', 'drive', 'import'].includes(route.kind)) parts.push({ label: 'Settings', to: { kind: 'settings' } });
   else parts.push({ label: 'Workspace', to: { kind: 'home' } });
   return (
     <div className="crumbs">

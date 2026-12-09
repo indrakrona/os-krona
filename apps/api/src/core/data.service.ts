@@ -21,11 +21,14 @@ export class DataService {
   async tasksWithDetail(rows: TaskRow[]): Promise<Task[]> {
     if (!rows.length) return [];
     const ids = rows.map((r) => r.id);
-    const [cs, as, files] = await Promise.all([
+    const [cs, as, files, times] = await Promise.all([
       this.db.select().from(schema.comments).where(inArray(schema.comments.taskId, ids)).orderBy(asc(schema.comments.createdAt)),
       this.db.select().from(schema.activity).where(inArray(schema.activity.taskId, ids)).orderBy(asc(schema.activity.at)),
       this.db.select().from(schema.attachments).where(and(inArray(schema.attachments.taskId, ids), isNull(schema.attachments.deletedAt), eq(schema.attachments.draft, false))).orderBy(asc(schema.attachments.createdAt)),
+      this.db.select({ taskId: schema.timeEntries.taskId, minutes: schema.timeEntries.minutes }).from(schema.timeEntries).where(inArray(schema.timeEntries.taskId, ids)),
     ]);
+    const spent = new Map<string, number>();
+    for (const r of times) spent.set(r.taskId, (spent.get(r.taskId) ?? 0) + r.minutes);
     const inDrive = files.length
       ? new Set((await this.db.select({ id: schema.driveLinks.entityId }).from(schema.driveLinks).where(and(eq(schema.driveLinks.entityType, 'file'), inArray(schema.driveLinks.entityId, files.map((f) => f.id))))).map((x) => x.id))
       : new Set<string>();
@@ -64,6 +67,7 @@ export class DataService {
       comments: cBy.get(r.id) ?? [],
       activity: aBy.get(r.id) ?? [],
       attachments: fBy.get(r.id) ?? [],
+      timeSpent: spent.get(r.id) ?? 0,
       position: r.position,
       createdAt: r.createdAt,
       createdBy: r.createdBy,
@@ -73,6 +77,11 @@ export class DataService {
   async task(id: string): Promise<Task | null> {
     const rows = await this.db.select().from(schema.tasks).where(and(eq(schema.tasks.id, id), isNull(schema.tasks.deletedAt)));
     return (await this.tasksWithDetail(rows))[0] ?? null;
+  }
+
+  async runningTimer(memberId: string) {
+    const [r] = await this.db.select().from(schema.timeEntries).where(and(eq(schema.timeEntries.memberId, memberId), isNull(schema.timeEntries.endedAt)));
+    return r ? { id: r.id, taskId: r.taskId, startedAt: r.startedAt } : null;
   }
 
   async taskRow(id: string, includeDeleted = false) {
@@ -107,6 +116,7 @@ export class DataService {
       me: { ...toMember(me), notifyEmail: me.notifyEmail, notifyDigest: me.notifyDigest, mustChangePassword: me.mustChangePassword },
       workspace: { id: workspace.id, name: workspace.name, mail: !!config().smtpUrl },
       members: memberRows.filter((m) => !m.mergedInto).map(toMember),
+      timer: await this.runningTimer(me.id),
       teams: teamRows.map((t) => ({ id: t.id, name: t.name, color: t.color, memberIds: teamLinks.filter((l) => l.teamId === t.id).map((l) => l.memberId) })),
       spaces: ctx.spaces.filter((s) => this.access.visible(ctx, 'space', s.id)).map(toSpace),
       folders: ctx.folders.filter((f) => this.access.visible(ctx, 'folder', f.id)).map(toFolder),

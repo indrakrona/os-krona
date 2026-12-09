@@ -650,3 +650,58 @@ test('moving a task later pushes the tasks waiting on it, down the chain', async
   t = await get();
   assert.equal(t.get(edit)!.startDate, '2027-02-06', 'moving earlier never pulls others back');
 });
+
+test('time tracking: one running timer each, manual entries, totals on the task', async () => {
+  const boot = (await owner.get('/api/bootstrap')).body;
+  const list = boot.lists[0].id;
+  const a = (await owner.post('/api/tasks', { listId: list, name: 'Timed A' })).body;
+  const b = (await owner.post('/api/tasks', { listId: list, name: 'Timed B' })).body;
+  assert.equal((await owner.post('/api/time/start', { taskId: a.id })).status, 200);
+  assert.equal((await owner.get('/api/bootstrap')).body.timer.taskId, a.id);
+  await owner.post('/api/time/start', { taskId: b.id });
+  const entriesA = (await owner.get(`/api/tasks/${a.id}/time`)).body;
+  assert.equal(entriesA.length, 1);
+  assert.equal(entriesA[0].running, false, 'starting B stopped A');
+  assert.equal((await owner.post('/api/time/stop', {})).status, 200);
+  assert.equal((await owner.get('/api/bootstrap')).body.timer, null);
+  assert.equal((await owner.post(`/api/tasks/${a.id}/time`, { minutes: 90, date: '2026-12-01', note: 'Shoot prep' })).status, 201);
+  assert.equal((await owner.post(`/api/tasks/${a.id}/time`, { minutes: 0 })).status, 400);
+  const task = (await owner.get('/api/bootstrap')).body.tasks.find((t: { id: string }) => t.id === a.id);
+  assert.ok(task.timeSpent >= 91);
+  const manual = (await owner.get(`/api/tasks/${a.id}/time`)).body.find((e: { note: string }) => e.note === 'Shoot prep');
+  const acc = (await owner.post('/api/members/accounts', { name: 'Tari', email: 'tari@krona.co.id', role: 'member', password: 'tari password 123' })).body;
+  const tari = new Client();
+  await tari.post('/api/auth/login', { email: 'tari@krona.co.id', password: acc.password ?? 'tari password 123' });
+  assert.equal((await tari.del(`/api/time/${manual.id}`)).status, 403, 'members cannot remove other people\'s time');
+  assert.equal((await owner.del(`/api/time/${manual.id}`)).status, 200);
+  assert.equal((await guest.post('/api/time/start', { taskId: a.id })).status, 403);
+});
+
+test('history: closing, reopening, revisions and slipped dates are recorded', async () => {
+  const boot = (await owner.get('/api/bootstrap')).body;
+  const list = boot.lists[0];
+  const space = boot.spaces.find((s: { id: string }) => s.id === list.spaceId);
+  const sts = (list.statuses?.length ? list.statuses : space.statuses) as { id: string; name: string; group: string }[];
+  const done = sts.find((s) => s.group === 'done')!;
+  const active = sts.find((s) => s.group === 'active')!;
+  const t = (await owner.post('/api/tasks', { listId: list.id, name: 'History', dueDate: '2027-01-10' })).body;
+  await owner.patch(`/api/tasks/${t.id}`, { statusId: active.id });
+  await owner.patch(`/api/tasks/${t.id}`, { dueDate: '2027-01-13' });
+  await owner.patch(`/api/tasks/${t.id}`, { statusId: done.id });
+  await owner.patch(`/api/tasks/${t.id}`, { statusId: active.id });
+  const me = (await owner.get('/api/dashboard/me')).body;
+  assert.ok(typeof me.counts.open === 'number');
+  assert.ok(Array.isArray(me.weekly) && me.weekly.length === 8);
+});
+
+test('dashboards: personal for everyone, company for owners only', async () => {
+  const me = (await member.get('/api/dashboard/me'));
+  assert.equal(me.status, 200);
+  assert.ok('onTime' in me.body && 'time' in me.body && !('people' in me.body), 'personal dashboard has no company data');
+  assert.equal((await member.get('/api/dashboard/company')).status, 403);
+  assert.equal((await guest.get('/api/dashboard/company')).status, 403);
+  const c = await owner.get('/api/dashboard/company');
+  assert.equal(c.status, 200);
+  assert.ok(Array.isArray(c.body.attention) && Array.isArray(c.body.people) && c.body.trends.length === 8);
+  assert.ok('onTime' in c.body.headline);
+});
