@@ -1175,3 +1175,52 @@ button.acell:hover:not(:disabled) { border-color: var(--line-2); background: var
 .previewbar span { flex: 1; }
 .previewbar .btn { background: #fff; color: var(--ink); border-color: #fff; }
 @media (max-width: 640px) { .amap { padding: 12px 12px 80px; } .agrid tbody th, .agrid .agrid__corner { min-width: 170px; } }
+
+/* ---------- ClickUp sync ---------- */
+.spin { animation: spin 1.1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.syncpill { margin: 8px 10px 0; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border: 1px solid var(--side-line); color: var(--side-text); }
+.syncpill > .ic { width: 15px; height: 15px; color: var(--side-muted); }
+.syncpill__txt { display: flex; flex-direction: column; min-width: 0; text-align: left; color: #fff; line-height: 1.25; }
+.syncpill__txt b { font: 600 12.5px var(--h); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.syncpill__txt span { font-size: 11.5px; color: var(--side-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.syncpill__go { font: 600 11.5px var(--h); color: #fff; padding: 5px 9px; border: 1px solid var(--side-line); }
+.syncpill__go:hover { background: var(--side-hover); }
+.syncpill.is-running { grid-template-columns: 16px minmax(0, 1fr); }
+.syncpill.is-running > .ic { color: #fff; }
+.syncpill__bar { grid-column: 1 / -1; height: 3px; background: rgba(255, 255, 255, 0.12); }
+.syncpill__bar i { display: block; height: 100%; background: var(--coral); transition: width 0.6s var(--ease); }
+.syncpill.is-bad { border-color: rgba(236, 80, 81, 0.5); }
+.syncpill.is-bad > .ic { color: var(--coral); }
+
+.importer__h { margin: 36px 0 16px; font: 700 18px var(--h); }
+.syncp { border: 1px solid var(--line); background: var(--panel); padding: 20px 22px; margin-bottom: 8px; }
+.syncp__head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+.syncp__head h2 { margin: 0 0 4px; font: 700 18px var(--h); }
+.syncp__head p { margin: 0; font-size: 13.5px; max-width: 60ch; }
+.syncp__btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.syncp__state { margin-top: 18px; padding: 14px 16px; border-left: 3px solid var(--line-2); background: var(--bg-2); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.syncp__state.is-running { border-left-color: var(--ink); }
+.syncp__state.is-done { border-left-color: #2f9e6b; }
+.syncp__state.is-done .syncp__line > .ic { color: #2f9e6b; }
+.syncp__state.is-failed, .syncp__state.is-interrupted { border-left-color: var(--coral); }
+.syncp__state.is-failed .syncp__line > .ic, .syncp__state.is-interrupted .syncp__line > .ic { color: var(--coral-d); }
+.syncp__line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.syncp__line b { font: 700 14.5px var(--h); }
+.syncp__line > .ic { width: 17px; height: 17px; }
+.syncp__bar { width: 100%; height: 8px; background: var(--bg-3); }
+.syncp__bar i { display: block; height: 100%; background: var(--coral); border-radius: 0 4px 4px 0; transition: width 0.6s var(--ease); }
+.syncp__now { margin: 0; font-size: 13.5px; }
+.syncp__note { margin: 0; font-size: 12.5px; line-height: 1.5; max-width: 72ch; }
+.syncp__state .importer__log { width: 100%; margin: 0; }
+.syncp__opts { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.syncp__opts .fl { min-width: 280px; }
+.syncp__hist { margin-top: 16px; font-size: 13px; }
+.syncp__hist summary { cursor: pointer; font: 600 13px var(--h); color: var(--text-2); }
+.syncp__hist ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.syncp__hist li { display: grid; grid-template-columns: 10px 80px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line-2); }
+.dot--done { background: #2f9e6b; }
+.dot--failed, .dot--interrupted { background: var(--coral); }
+.dot--running { background: var(--ink); }

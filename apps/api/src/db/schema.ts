@@ -255,12 +255,36 @@ export const notices = pgTable(
 export const importJobs = pgTable('import_jobs', {
   id: text('id').primaryKey(),
   workspaceId: text('workspace_id').notNull(),
-  status: text('status').notNull().$type<'running' | 'done' | 'failed'>(),
+  status: text('status').notNull().$type<'running' | 'done' | 'failed' | 'interrupted'>(),
+  /** import = first import from the wizard, sync = changes since the last sync, full = everything again. */
+  kind: text('kind').notNull().default('import').$type<'import' | 'sync' | 'full'>(),
+  /** Who or what started it: a person's id, or 'auto'. */
+  startedBy: text('started_by'),
+  progress: jsonb('progress').notNull().$type<{ listsDone: number; listsTotal: number; tasks: number; step: string }>().default({ listsDone: 0, listsTotal: 0, tasks: 0, step: '' }),
+  heartbeatAt: ts('heartbeat_at'),
   counts: jsonb('counts').notNull().$type<Record<string, number>>().default({}),
   log: jsonb('log').notNull().$type<string[]>().default([]),
   error: text('error'),
   startedAt: ts('started_at').notNull().defaultNow(),
   finishedAt: ts('finished_at'),
+});
+
+/** The saved ClickUp connection, so the team can press Sync (or let it run on a schedule). */
+export const clickupSync = pgTable('clickup_sync', {
+  workspaceId: text('workspace_id').primaryKey(),
+  /** The personal API token, sealed with SECRET_KEY. */
+  tokenSealed: text('token_sealed').notNull(),
+  teamId: text('team_id').notNull(),
+  teamName: text('team_name').notNull().default(''),
+  spaceIds: jsonb('space_ids').notNull().$type<string[]>().default([]),
+  spaceNames: jsonb('space_names').notNull().$type<string[]>().default([]),
+  includeClosed: boolean('include_closed').notNull().default(true),
+  includeComments: boolean('include_comments').notNull().default(true),
+  auto: text('auto').notNull().default('off').$type<'off' | 'hourly' | '3h' | 'daily'>(),
+  savedBy: text('saved_by').notNull(),
+  /** When the last successful sync started: the next sync asks ClickUp for changes after this. */
+  lastSyncedAt: ts('last_synced_at'),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
 });
 
 /** Time spent on tasks: a running timer (endedAt null) or a finished entry. */

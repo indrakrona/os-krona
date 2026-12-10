@@ -63,7 +63,7 @@ export function fakeClickUp(): Fetch {
     '/task/T3/comment': { comments: [] },
   };
   return async (url, init) => {
-    const path = url.replace('https://api.clickup.com/api/v2', '');
+    const path = url.replace('https://api.clickup.com/api/v2', '').replace(/&date_updated_gt=\d+/, '');
     const auth = init?.headers?.Authorization;
     const headers = { get: () => null };
     if (auth !== 'pk_test_123') return { ok: false, status: 401, headers, json: async () => ({}) };

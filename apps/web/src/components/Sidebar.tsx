@@ -7,6 +7,7 @@ import { Avatar, MenuItem, Popover, usePopover } from './ui';
 import type { List, Route } from '../types';
 import { cx } from '../lib/util';
 import { TimerPill } from './TimeTracker';
+import { SyncPill } from './SyncPill';
 import { isClosedish } from '../lib/view';
 
 function useOpenCount() {
@@ -177,6 +178,7 @@ export function Sidebar() {
             );
           })}
         </nav>
+        {SERVER && admin && !s.previewAs && <SyncPill />}
         {SERVER && <TimerPill />}
         <button className={cx('side__foot', settings.open && 'is-open')} onClick={(e) => settings.toggle(e.currentTarget)} aria-label="Profile and settings" aria-haspopup="menu" aria-expanded={settings.open}>
           <Avatar m={me} size="lg" />
@@ -211,7 +213,7 @@ export function Sidebar() {
                     <HardDrive className="ic" /> Google Drive
                   </MenuItem>
                   <MenuItem onClick={() => { go({ kind: 'import' }); settings.close(); }}>
-                    <Download className="ic" /> Import from ClickUp
+                    <Download className="ic" /> ClickUp import and sync
                   </MenuItem>
                 </>
               )}

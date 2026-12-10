@@ -45,6 +45,15 @@ export interface ImportOptions {
   spaceIds: string[];
   includeClosed?: boolean;
   includeComments?: boolean;
+  /** Only tasks changed after this time (ms since 1970): used by Sync. */
+  updatedSince?: number;
+}
+
+export interface Progress {
+  listsDone: number;
+  listsTotal: number;
+  tasks: number;
+  step: string;
 }
 
 const API = 'https://api.clickup.com/api/v2';
@@ -63,6 +72,14 @@ export class ClickUpImporter {
   private deps: { task: string; dependsOn: string }[] = [];
   private memberByCu = new Map<number, string>();
   private memberByEmail = new Map<string, string>();
+
+  /** Live progress for the status indicator. */
+  progress: Progress = { listsDone: 0, listsTotal: 0, tasks: 0, step: 'Connecting to ClickUp' };
+  onProgress: (p: Progress) => void = () => {};
+  private step(step: string) {
+    this.progress.step = step;
+    this.onProgress(this.progress);
+  }
 
   constructor(
     private db: DB,
@@ -206,6 +223,12 @@ export class ClickUpImporter {
     return { id, existed: undefined };
   }
 
+  /** A task brought over earlier, by its ClickUp id (for subtasks whose parent did not change). */
+  private async idOf(cuId: string) {
+    const [r] = await this.db.select({ id: schema.tasks.id }).from(schema.tasks).where(and(eq(schema.tasks.workspaceId, this.workspaceId), eq(schema.tasks.externalId, ext(cuId))));
+    return r?.id ?? null;
+  }
+
   async run(opts: ImportOptions) {
     const { teams } = await this.get<{ teams: { id: string; name: string; members: { user: CuUser }[] }[] }>('/team');
     const team = teams.find((t) => t.id === opts.teamId);
@@ -215,10 +238,11 @@ export class ClickUpImporter {
 
     const { spaces } = await this.get<{ spaces: CuSpace[] }>(`/team/${team.id}/space?archived=false`);
     const chosen = spaces.filter((s) => opts.spaceIds.includes(s.id));
+    const all: { list: CuList; listId: string; statuses: Status[]; fields: CuField[]; label: string }[] = [];
     let spacePos = (await this.db.select({ id: schema.spaces.id }).from(schema.spaces).where(eq(schema.spaces.workspaceId, this.workspaceId))).length;
 
     for (const sp of chosen) {
-      this.log(`Space ${sp.name}`);
+      this.step(`Reading ${sp.name}`);
       const [prevSpace] = await this.db.select().from(schema.spaces).where(and(eq(schema.spaces.workspaceId, this.workspaceId), eq(schema.spaces.externalId, ext(sp.id))));
       const spaceStatuses = this.keepIds(this.statuses(sp.statuses), prevSpace?.statuses) ?? [
         { id: uid('st-'), name: 'To do', color: '#8a8d90', group: 'notstarted' as const },
@@ -255,11 +279,19 @@ export class ClickUpImporter {
         const lStatuses = full.override_statuses ? this.keepIds(this.statuses(full.statuses), prevL?.statuses) : null;
         const { id: listId } = await this.upsert(schema.lists, ext(list.id), { id: uid('l-'), spaceId, folderId, name: list.name, statuses: lStatuses, fields: this.fieldDefs(fields), position: Number(list.orderindex ?? 0) });
         if (!prevL) this.counts.lists++;
-        const effective = lStatuses ?? folderStatuses ?? spaceStatuses;
-        const n = await this.tasks(list.id, listId, effective, fields, opts);
-        this.log(`  ${list.name}: ${n} tasks`);
+        all.push({ list, listId, statuses: lStatuses ?? folderStatuses ?? spaceStatuses, fields, label: `${sp.name} / ${list.name}` });
       }
     }
+    this.progress.listsTotal = all.length;
+    this.log(`${all.length} lists in ${chosen.length} spaces${opts.updatedSince ? `; looking for tasks changed since ${new Date(opts.updatedSince).toISOString().slice(0, 16).replace('T', ' ')} UTC` : ''}.`);
+    for (const w of all) {
+      this.step(w.label);
+      const n = await this.tasks(w.list.id, w.listId, w.statuses, w.fields, opts);
+      if (n || !opts.updatedSince) this.log(`${w.label}: ${n} ${opts.updatedSince ? 'changed ' : ''}tasks`);
+      this.progress.listsDone++;
+      this.onProgress(this.progress);
+    }
+    this.step('Linking dependencies');
     await this.linkDependencies();
     return this.counts;
   }
@@ -311,7 +343,7 @@ export class ClickUpImporter {
   private async tasks(cuListId: string, listId: string, statuses: Status[], fields: CuField[], opts: ImportOptions) {
     const all: CuTask[] = [];
     for (let page = 0; page < 200; page++) {
-      const res = await this.get<{ tasks: CuTask[]; last_page?: boolean }>(`/list/${cuListId}/task?archived=false&subtasks=true&include_closed=${opts.includeClosed !== false}&page=${page}`);
+      const res = await this.get<{ tasks: CuTask[]; last_page?: boolean }>(`/list/${cuListId}/task?archived=false&subtasks=true&include_closed=${opts.includeClosed !== false}&page=${page}${opts.updatedSince ? `&date_updated_gt=${opts.updatedSince}` : ''}`);
       all.push(...res.tasks);
       if (res.last_page !== false && (res.last_page === true || res.tasks.length < 100)) break;
     }
@@ -340,7 +372,7 @@ export class ClickUpImporter {
         id: uid('t-'),
         key,
         listId,
-        parentId: t.parent ? idByCu.get(t.parent) ?? null : null,
+        parentId: t.parent ? idByCu.get(t.parent) ?? (await this.idOf(t.parent)) : null,
         name: t.name.slice(0, 500),
         description: (t.text_content ?? t.description ?? '').slice(0, 50_000),
         statusId: st.id,
@@ -359,6 +391,8 @@ export class ClickUpImporter {
         createdBy: this.who(t.creator) ?? this.actorId,
       });
       idByCu.set(t.id, id);
+      this.progress.tasks++;
+      if (prev) this.counts.updated = (this.counts.updated ?? 0) + 1;
       for (const d of t.dependencies ?? []) if (d.task_id && d.depends_on) this.deps.push({ task: d.task_id, dependsOn: d.depends_on });
       if (!prev) {
         this.counts.tasks++;

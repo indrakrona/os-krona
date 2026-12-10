@@ -816,3 +816,57 @@ test('access control: no access, guest limit, history, copy, closed start, previ
   assert.equal((await budi.c.get(`/api/access/preview/${sari.id}`)).status, 403);
   await owner.post('/api/access/member-default', { memberAccess: 'open-full' });
 });
+
+test('ClickUp sync: remembers the connection, syncs only changes, shows status, recovers stuck jobs', async () => {
+  const imp = app.get(ImportService);
+  const urls: string[] = [];
+  const base = fakeClickUp();
+  imp.fetchImpl = (async (url: string, init?: unknown) => {
+    urls.push(String(url));
+    return base(url as never, init as never);
+  }) as never;
+  imp.delayMs = 0;
+  let st = (await owner.get('/api/import/clickup/status')).body;
+  assert.ok(st.connection, 'the earlier import saved the connection');
+  assert.ok(st.connection.lastSyncedAt);
+  assert.equal(st.latest.status, 'done');
+
+  const r = await owner.post('/api/import/clickup/sync', {});
+  assert.equal(r.status, 200);
+  await imp.running.get(r.body.id);
+  st = (await owner.get('/api/import/clickup/status')).body;
+  assert.equal(st.latest.kind, 'sync');
+  assert.equal(st.latest.status, 'done', st.latest.error ?? '');
+  assert.ok(urls.some((u) => u.includes('date_updated_gt=')), 'asks ClickUp only for changes');
+  assert.equal(st.latest.progress.listsDone, st.latest.progress.listsTotal);
+  const b = (await owner.get('/api/bootstrap')).body;
+  assert.equal(b.tasks.filter((t: { name: string }) => t.name === 'Hanwa launch reel').length, 1, 'no duplicates');
+  assert.ok(b.tasks.find((t: { name: string }) => t.name === 'Storyboard').parentId, 'subtask keeps its parent');
+
+  urls.length = 0;
+  const f = await owner.post('/api/import/clickup/sync', { full: true });
+  await imp.running.get(f.body.id);
+  assert.ok(!urls.some((u) => u.includes('date_updated_gt=')), 'full sync reads everything');
+
+  assert.equal((await owner.patch('/api/import/clickup/settings', { auto: 'hourly' })).status, 200);
+  assert.equal((await owner.patch('/api/import/clickup/settings', { auto: 'weekly' })).status, 400);
+  const acc = (await owner.post('/api/members/accounts', { name: 'Dewi', email: 'dewi.sync@krona.co.id', role: 'member', password: 'dewi password 123' })).body;
+  const dewi = new Client();
+  await dewi.post('/api/auth/login', { email: 'dewi.sync@krona.co.id', password: acc.password ?? 'dewi password 123' });
+  assert.equal((await dewi.get('/api/import/clickup/status')).status, 403);
+  assert.equal((await dewi.post('/api/import/clickup/sync', {})).status, 403);
+
+  // A job that stopped reporting is shown as interrupted, and a new sync can start.
+  const { schema } = await import('../db');
+  const wsId = (await owner.get('/api/bootstrap')).body.workspace.id;
+  const db = (imp as unknown as { db: { insert: (t: unknown) => { values: (v: unknown) => Promise<void> } } }).db;
+  await db.insert(schema.importJobs).values({ id: 'job-stuck', workspaceId: wsId, status: 'running', kind: 'sync', heartbeatAt: new Date(Date.now() - 3600_000).toISOString(), startedAt: new Date(Date.now() - 3600_000).toISOString() });
+  st = (await owner.get('/api/import/clickup/status')).body;
+  assert.ok(![st.latest, ...st.recent].some((j: { id: string; status: string }) => j.id === 'job-stuck' && j.status === 'running'));
+  const again = await owner.post('/api/import/clickup/sync', {});
+  assert.ok(!again.body.alreadyRunning);
+  await imp.running.get(again.body.id);
+
+  assert.equal((await owner.del('/api/import/clickup/settings')).status, 200);
+  assert.equal((await owner.post('/api/import/clickup/sync', {})).status, 400);
+});

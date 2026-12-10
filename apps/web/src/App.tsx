@@ -14,6 +14,7 @@ import { PersonalDashboard } from './components/PersonalDashboard';
 import { CompanyDashboard } from './components/CompanyDashboard';
 import { SettingsView } from './components/SettingsView';
 import { PreviewBar } from './components/AccessViews';
+import { useSyncPoller } from './lib/clickupSync';
 import { InboxView } from './components/InboxView';
 import { TaskPanel } from './components/TaskPanel';
 import { SearchPalette } from './components/SearchPalette';
@@ -104,6 +105,8 @@ export function App() {
   const searchOpen = useStore((s) => s.searchOpen);
   const toasts = useStore((s) => s.toasts);
   const previewing = useStore((s) => !!s.previewAs);
+  const canSync = useStore((s) => SERVER && !s.previewAs && ['owner', 'admin'].includes(s.members.find((m) => m.id === s.meId)?.role ?? ''));
+  useSyncPoller(canSync);
   const dismiss = useStore((s) => s.dismissToast);
 
   // Hash routing: read on load and on hashchange, write when the route changes.

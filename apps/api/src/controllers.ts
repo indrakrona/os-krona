@@ -281,6 +281,10 @@ export class ImportController {
   @Post('preview') @HttpCode(200) preview(@Me() me: MemberRow, @Body() b: B) { return this.i.preview(me, b.token); }
   @Post() start(@Me() me: MemberRow, @Body() b: B) { return this.i.start(me, b); }
   @Get('jobs/:id') job(@Me() me: MemberRow, @Param('id') id: string) { return this.i.job(me, id); }
+  @Get('status') status(@Me() me: MemberRow) { return this.i.status(me); }
+  @Post('sync') @HttpCode(200) sync(@Me() me: MemberRow, @Body() b: B) { return this.i.sync(me, b?.full === true); }
+  @Patch('settings') settings(@Me() me: MemberRow, @Body() b: B) { return this.i.settings(me, b); }
+  @Delete('settings') disconnect(@Me() me: MemberRow) { return this.i.disconnect(me); }
 }
 
 const uploads = diskStorage({
