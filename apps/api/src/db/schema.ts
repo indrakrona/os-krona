@@ -8,6 +8,8 @@ export const workspaces = pgTable('workspaces', {
   name: text('name').notNull(),
   nextKey: integer('next_key').notNull().default(1001),
   lastDigestOn: text('last_digest_on'),
+  /** Where members start: closed, open-edit or open-full (see MemberAccess). */
+  memberAccess: text('member_access').notNull().default('open-full').$type<'closed' | 'open-edit' | 'open-full'>(),
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 
@@ -102,8 +104,26 @@ export const grants = pgTable('grants', {
   /** A person's id, or a team's id when principal is 'team'. */
   memberId: text('member_id').notNull(),
   principal: text('principal').notNull().default('member').$type<'member' | 'team'>(),
-  level: text('level').notNull().$type<'view' | 'comment' | 'edit' | 'full'>(),
+  level: text('level').notNull().$type<'none' | 'view' | 'comment' | 'edit' | 'full'>(),
 });
+
+/** Every change to who can open what. */
+export const accessEvents = pgTable(
+  'access_events',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    actorId: text('actor_id').notNull(),
+    locationType: text('location_type').notNull().$type<'space' | 'folder' | 'list'>(),
+    locationId: text('location_id').notNull(),
+    principal: text('principal').notNull().$type<'member' | 'team'>(),
+    memberId: text('member_id').notNull(),
+    fromLevel: text('from_level').$type<'none' | 'view' | 'comment' | 'edit' | 'full'>(),
+    toLevel: text('to_level').$type<'none' | 'view' | 'comment' | 'edit' | 'full'>(),
+    at: ts('at').notNull().defaultNow(),
+  },
+  (t) => ({ byWs: index('access_events_ws_at').on(t.workspaceId, t.at) }),
+);
 
 export const teams = pgTable('teams', {
   id: text('id').primaryKey(),

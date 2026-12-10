@@ -754,3 +754,65 @@ test('repeating tasks: finishing makes the next copy once; on-schedule ones repe
   assert.ok(weekly.some((x) => x.dueDate > '2026-12-01' && x.repeat), 'next one is in the future and carries the repeat');
   assert.equal(await app.get(TasksService).runScheduledRepeats(), 0, 'and only once');
 });
+
+test('access control: no access, guest limit, history, copy, closed start, preview', async () => {
+  const mk = async (name: string, email: string, role = 'member') => {
+    const r = (await owner.post('/api/members/accounts', { name, email, role, password: `${name} password 123` })).body;
+    const c = new Client();
+    await c.post('/api/auth/login', { email, password: r.password ?? `${name} password 123` });
+    await c.post('/api/me/first-password', { password: `${name} new password 1` });
+    return { id: r.memberId as string, c };
+  };
+  const budi = await mk('Bayu', 'bayu.access@krona.co.id');
+  const sari = await mk('Sari', 'sari.access@krona.co.id');
+  const space = (await owner.post('/api/spaces', { name: 'Access Space' })).body;
+  const l1 = (await owner.post('/api/lists', { spaceId: space.id, name: 'L1' })).body;
+  const f1 = (await owner.post('/api/folders', { folder: { spaceId: space.id, name: 'F1' } })).body;
+  const l2 = (await owner.post('/api/lists', { spaceId: space.id, folderId: f1.id, name: 'L2' })).body;
+  const t1 = (await owner.post('/api/tasks', { listId: l1.id, name: 'Sari work', assignees: [sari.id] })).body;
+  const sees = async (c: Client) => {
+    const r = await c.get('/api/bootstrap');
+    assert.ok(r.body?.lists, JSON.stringify(r.body).slice(0, 300));
+    return (r.body.lists as { id: string }[]).map((l) => l.id);
+  };
+  assert.ok((await sees(budi.c)).includes(l1.id), 'open by default today');
+
+  const set = (changes: unknown[], c: Client = owner) => c.post('/api/access/set', { changes });
+  assert.equal((await set([{ locationType: 'space', locationId: space.id, principal: 'member', memberId: budi.id, level: 'none' }])).status, 200);
+  assert.ok(!(await sees(budi.c)).includes(l1.id), 'No access shuts him out');
+  assert.equal((await budi.c.patch(`/api/tasks/${t1.id}`, { name: 'x' })).status >= 400, true);
+
+  const gid = (await owner.get('/api/bootstrap')).body.members.find((m: { role: string }) => m.role === 'guest').id;
+  const g = await set([{ locationType: 'list', locationId: l1.id, principal: 'member', memberId: gid, level: 'edit' }]);
+  assert.equal(g.status, 400);
+  assert.match(g.body.message, /at most Comment/);
+
+  // Full on a folder lets Budi share that folder, but not the space above it.
+  await set([{ locationType: 'folder', locationId: f1.id, principal: 'member', memberId: budi.id, level: 'full' }]);
+  assert.ok((await sees(budi.c)).includes(l2.id));
+  assert.equal((await set([{ locationType: 'folder', locationId: f1.id, principal: 'member', memberId: sari.id, level: 'comment' }], budi.c)).status, 200);
+  assert.equal((await set([{ locationType: 'space', locationId: space.id, principal: 'member', memberId: sari.id, level: 'view' }], budi.c)).status, 404, 'shut out of the space, so it does not exist for him');
+
+  const hist = (await owner.get(`/api/access/history?locationId=${f1.id}`)).body;
+  assert.ok(hist.some((h: { memberId: string; to: string; actorId: string }) => h.memberId === sari.id && h.to === 'comment' && h.actorId === budi.id));
+  assert.equal((await budi.c.get('/api/access/history')).status, 403);
+
+  const dry = (await owner.post('/api/access/copy', { targetId: sari.id, fromId: budi.id, dryRun: true })).body;
+  assert.deepEqual([dry.add, dry.change], [1, 1], 'gains No access on the space, Comment on F1 becomes Full');
+
+  // Closed start: Sari keeps the list she has work in.
+  const pre = (await owner.post('/api/access/member-default', { memberAccess: 'closed', keepWork: true, dryRun: true })).body;
+  assert.ok(pre.kept >= 1);
+  assert.equal((await budi.c.post('/api/access/member-default', { memberAccess: 'closed' })).status, 403);
+  await owner.post('/api/access/member-default', { memberAccess: 'closed', keepWork: true });
+  const sariLists = await sees(sari.c);
+  assert.ok(sariLists.includes(l1.id), 'kept the list with her task');
+  assert.ok(sariLists.includes(l2.id), 'kept what was shared with her');
+  assert.equal((await owner.get('/api/bootstrap')).body.workspace.memberAccess, 'closed');
+
+  const pv = await owner.get(`/api/access/preview/${sari.id}`);
+  assert.equal(pv.status, 200);
+  assert.deepEqual(pv.body.lists.map((l: { id: string }) => l.id).sort(), sariLists.sort());
+  assert.equal((await budi.c.get(`/api/access/preview/${sari.id}`)).status, 403);
+  await owner.post('/api/access/member-default', { memberAccess: 'open-full' });
+});

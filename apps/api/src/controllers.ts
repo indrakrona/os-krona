@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import type { Request, Response } from 'express';
@@ -16,6 +16,7 @@ import { ImportService } from './importer/import.service';
 import { AttachmentsService, MAX_UPLOAD, type Uploaded } from './core/attachments.service';
 import { DriveService, uploadDir } from './drive/drive.service';
 import { TimeService } from './core/time.service';
+import { AccessAdminService } from './core/access-admin.service';
 import { DashboardService } from './core/dashboard.service';
 import { config } from './core/base';
 import { uid } from './domain/logic';
@@ -247,7 +248,7 @@ export class WorkspaceController {
 
 @Controller('api')
 export class StructureController {
-  constructor(private s: StructureService) {}
+  constructor(private s: StructureService, private accessAdmin: AccessAdminService) {}
 
   @Post('spaces') createSpace(@Me() me: MemberRow, @Body() b: B) { return this.s.createSpace(me, b); }
   @Patch('spaces/:id') updateSpace(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.s.updateSpace(me, id, b); }
@@ -258,7 +259,7 @@ export class StructureController {
   @Post('lists') createList(@Me() me: MemberRow, @Body() b: B) { return this.s.createList(me, b); }
   @Patch('lists/:id') updateList(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.s.updateList(me, id, b); }
   @Delete('lists/:id') deleteList(@Me() me: MemberRow, @Param('id') id: string) { return this.s.deleteList(me, id); }
-  @Put('grants/:type/:id') grants(@Me() me: MemberRow, @Param('type') type: string, @Param('id') id: string, @Body() b: B) { return this.s.setGrants(me, type as LocType, id, b.grants); }
+  @Put('grants/:type/:id') grants(@Me() me: MemberRow, @Param('type') type: string, @Param('id') id: string, @Body() b: B) { return this.accessAdmin.replace(me, type as LocType, id, b.grants); }
 }
 
 @Controller('api/tasks')
@@ -401,5 +402,44 @@ export class DashboardController {
   @Get('company')
   company(@Me() me: MemberRow) {
     return this.d.company(me);
+  }
+}
+
+@Controller('api/access')
+export class AccessController {
+  constructor(private a: AccessAdminService, private data: DataService) {}
+
+  /** One or many cells: [{ locationType, locationId, principal, memberId, level | null }]. */
+  @Post('set')
+  @HttpCode(200)
+  set(@Me() me: MemberRow, @Body() b: B) {
+    return this.a.apply(me, this.a.cleanChanges(b.changes));
+  }
+
+  @Get('history')
+  history(@Me() me: MemberRow, @Query('memberId') memberId?: string, @Query('locationId') locationId?: string) {
+    return this.a.history(me, { memberId, locationId });
+  }
+
+  @Post('copy')
+  @HttpCode(200)
+  copy(@Me() me: MemberRow, @Body() b: B) {
+    return this.a.copy(me, str(b.targetId, 64), str(b.fromId, 64), b.dryRun === true);
+  }
+
+  @Post('member-default')
+  @HttpCode(200)
+  memberDefault(@Me() me: MemberRow, @Body() b: B) {
+    return this.a.setMemberAccess(me, b);
+  }
+
+  /** Owners and admins see K-OS exactly as someone else sees it (read-only in the app). */
+  @Get('preview/:memberId')
+  async preview(@Me() me: MemberRow, @Param('memberId') memberId: string) {
+    if (me.role !== 'owner' && me.role !== 'admin') throw new ForbiddenException('Only owners and admins can preview');
+    const target = await this.data.memberRow(me.workspaceId, memberId);
+    if (!target) throw new NotFoundException('Person not found');
+    const b = await this.data.bootstrap(target);
+    return { ...b, notices: [], timer: null };
   }
 }

@@ -1,12 +1,13 @@
+import { AccessMap, GiveAccessModal, PersonAccess } from './AccessViews';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, GitMerge, KeyRound, LogOut, Mail, MoreHorizontal, Plus, Search, Trash2, UserCheck, UserPlus, UserX, Users, X } from 'lucide-react';
 import { useStore, useMe } from '../store';
-import { del, get, patch, post, put } from '../lib/api';
+import { SERVER, del, get, patch, post } from '../lib/api';
 import { cx } from '../lib/util';
 import { TopShell } from './LocationView';
 import { Avatar, MenuItem, Modal, Popover, usePopover } from './ui';
-import type { Grant, Level, Member, Role, Team } from '../types';
+import type { Member, Role, Team } from '../types';
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -21,7 +22,7 @@ const ROLE_HELP: Record<Role, string> = {
   member: 'Every space that is not private, plus what is shared with them',
   guest: 'Only what is shared with them, for clients and freelancers',
 };
-const LEVEL_LABEL: Record<Level, string> = { view: 'Can view', comment: 'Can comment', edit: 'Can edit', full: 'Full access' };
+const roleHelp = (r: Role, memberAccess: string) => (r === 'member' && memberAccess === 'closed' ? 'Only the spaces, folders and lists given to them' : ROLE_HELP[r]);
 const TEAM_COLORS = ['#EC5051', '#16171D', '#2f7de1', '#1f9d74', '#d99a1c', '#7b5cd6', '#d1478a', '#5b6b7a'];
 
 function ago(iso?: string | null) {
@@ -78,7 +79,8 @@ export function PeopleView() {
   const s = useStore();
   const me = useMe();
   const admin = me.role === 'owner' || me.role === 'admin';
-  const [tab, setTab] = useState<'people' | 'teams'>('people');
+  const [tab, setTab] = useState<'people' | 'teams' | 'access'>('people');
+  const [giving, setGiving] = useState<Member[] | null>(null);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<State | 'all'>('all');
   const [roleFilter, setRoleFilter] = useState<Role | ''>('');
@@ -155,10 +157,13 @@ export function PeopleView() {
         <div className="tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'people'} className={cx('tab', tab === 'people' && 'is-on')} onClick={() => setTab('people')}>People <span className="muted">{counts.all}</span></button>
           <button role="tab" aria-selected={tab === 'teams'} className={cx('tab', tab === 'teams' && 'is-on')} onClick={() => setTab('teams')}>Teams <span className="muted">{s.teams.length}</span></button>
+          {admin && SERVER && <button role="tab" aria-selected={tab === 'access'} className={cx('tab', tab === 'access' && 'is-on')} onClick={() => setTab('access')}>Access</button>}
         </div>
       </TopShell>
       <div className="content">
-        {tab === 'teams' ? (
+        {tab === 'access' ? (
+          <AccessMap />
+        ) : tab === 'teams' ? (
           <TeamsTab admin={admin} />
         ) : (
           <div className="ppl">
@@ -255,11 +260,13 @@ export function PeopleView() {
             onDeactivate={() => setConfirmOff([...sel])}
             onReactivate={() => runBulk('reactivate', {}, 'Reactivated. Send them these links.')}
             onCancelInvite={() => runBulk('cancelInvite')}
+            onGiveAccess={() => setGiving(selected)}
           />
         )}
       </div>
 
       {openId && <PersonPanel id={openId} onClose={() => setOpenId(null)} onMerge={(from) => setMerging({ from })} onDeactivate={(id) => setConfirmOff([id])} onLinks={setLinks} onSetPassword={setPwFor} />}
+      {giving && <GiveAccessModal people={giving} onClose={() => setGiving(null)} />}
       {inviting && <InviteModal onClose={() => setInviting(false)} onDone={(l) => { setInviting(false); setLinks(l); }} onCreds={(c) => { setInviting(false); setCreds(c); }} />}
       {pwFor && <PasswordModal id={pwFor} onClose={() => setPwFor(null)} onDone={(c) => { setPwFor(null); setCreds(c); }} />}
       {creds && <CredsModal data={creds} onClose={() => setCreds(null)} />}
@@ -305,6 +312,7 @@ function BulkBar(p: {
   onDeactivate: () => void;
   onReactivate: () => void;
   onCancelInvite: () => void;
+  onGiveAccess: () => void;
 }) {
   const s = useStore();
   const me = useMe();
@@ -319,6 +327,7 @@ function BulkBar(p: {
       {canInvite && <button className="btn btn--quiet" onClick={p.onInvite}><Mail className="ic" /> {states.has('notinvited') && !states.has('invited') ? 'Send invitations' : 'Send invitations again'}</button>}
       <button className="btn btn--quiet" onClick={(e) => role.toggle(e.currentTarget)}>Change role</button>
       <button className="btn btn--quiet" onClick={(e) => team.toggle(e.currentTarget)}><Users className="ic" /> Teams</button>
+      {SERVER && <button className="btn btn--quiet" onClick={p.onGiveAccess}><KeyRound className="ic" /> Give access</button>}
       {states.has('invited') && <button className="btn btn--quiet" onClick={p.onCancelInvite}>Withdraw invitations</button>}
       {states.has('deactivated') ? <button className="btn btn--quiet" onClick={p.onReactivate}><UserCheck className="ic" /> Reactivate</button> : <button className="btn btn--quiet" onClick={p.onDeactivate}><UserX className="ic" /> Deactivate</button>}
       <button className="icon-btn" style={{ color: '#fff' }} onClick={p.onClear} aria-label="Clear selection"><X className="ic" /></button>
@@ -435,7 +444,7 @@ function PersonPanel({ id, onClose, onMerge, onDeactivate, onLinks, onSetPasswor
                   {ROLES.filter((r) => r !== 'owner' || me.role === 'owner' || m.role === 'owner').map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
                 </select>
               </label>
-              <p className="pp__hint">{ROLE_HELP[form.role]}.</p>
+              <p className="pp__hint">{roleHelp(form.role, s.memberAccess)}.</p>
               {dirty && <div className="pp__save"><button className="btn btn--primary" disabled={busy}>Save changes</button><button type="button" className="btn btn--quiet" onClick={() => setForm({ name: m.name, email: m.email ?? '', title: m.title ?? '', role: m.role })}>Cancel</button></div>}
             </form>
           </Section>
@@ -518,95 +527,11 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 /* ------------------------------------------------------------------ access */
 
-type LocType = 'space' | 'folder' | 'list';
-
-function useLocations() {
-  const s = useStore();
-  return useMemo(() => {
-    const out: { type: LocType; id: string; label: string; path: string; depth: number }[] = [];
-    for (const sp of [...s.spaces].sort((a, b) => a.position - b.position)) {
-      out.push({ type: 'space', id: sp.id, label: sp.name, path: sp.name, depth: 0 });
-      for (const l of s.lists.filter((x) => x.spaceId === sp.id && !x.folderId).sort((a, b) => a.position - b.position)) out.push({ type: 'list', id: l.id, label: l.name, path: `${sp.name} / ${l.name}`, depth: 1 });
-      for (const f of s.folders.filter((x) => x.spaceId === sp.id).sort((a, b) => a.position - b.position)) {
-        out.push({ type: 'folder', id: f.id, label: f.name, path: `${sp.name} / ${f.name}`, depth: 1 });
-        for (const l of s.lists.filter((x) => x.folderId === f.id).sort((a, b) => a.position - b.position)) out.push({ type: 'list', id: l.id, label: l.name, path: `${sp.name} / ${f.name} / ${l.name}`, depth: 2 });
-      }
-    }
-    return out;
-  }, [s.spaces, s.folders, s.lists]);
-}
 
 function AccessSection({ m, manage }: { m: Member; manage: boolean }) {
-  const s = useStore();
-  const locs = useLocations();
-  const [pick, setPick] = useState('');
-  const [level, setLevel] = useState<Level>('comment');
-  const [busy, setBusy] = useState(false);
-  const isAdminRole = m.role === 'owner' || m.role === 'admin';
-  const myTeams = s.teams.filter((t) => t.memberIds.includes(m.id));
-  const own = s.grants.filter((g) => g.principal !== 'team' && g.memberId === m.id);
-  const viaTeams = s.grants.filter((g) => g.principal === 'team' && myTeams.some((t) => t.id === g.memberId));
-  const loc = (g: Pick<Grant, 'locationType' | 'locationId'>) => locs.find((l) => l.type === g.locationType && l.id === g.locationId);
-
-  /** Grants are saved per location, so rewrite that location's list with this person's change. */
-  const setAt = async (type: LocType, locId: string, lv: Level | null) => {
-    setBusy(true);
-    const others = s.grants.filter((g) => g.locationType === type && g.locationId === locId && !(g.principal !== 'team' && g.memberId === m.id)).map((g) => ({ memberId: g.memberId, principal: g.principal ?? 'member', level: g.level }));
-    try {
-      await put(`/api/grants/${type}/${locId}`, { grants: lv ? [...others, { memberId: m.id, principal: 'member', level: lv }] : others });
-      await s.resync();
-    } catch (e) {
-      s.toast(errMsg(e));
-    }
-    setBusy(false);
-  };
-
   return (
     <Section title="Access">
-      <p className="pp__p">
-        {isAdminRole ? `${ROLE_LABEL[m.role]}s have full access to everything.` : m.role === 'member' ? 'Sees every space, folder and list that is not private. Below is what was shared on top of that.' : 'Guests see only what is shared with them, directly or through a team.'}
-      </p>
-      {!isAdminRole && (
-        <>
-          {own.length === 0 && viaTeams.length === 0 && <p className="pp__empty">{m.role === 'guest' ? 'Nothing is shared with them yet.' : 'Nothing extra is shared.'}</p>}
-          <div className="acc">
-            {own.map((g) => (
-              <div className="acc__r" key={g.locationType + g.locationId}>
-                <span className="acc__path"><small>{g.locationType}</small>{loc(g)?.path ?? 'A location you cannot see'}</span>
-                {manage ? (
-                  <>
-                    <select value={g.level} disabled={busy} onChange={(e) => setAt(g.locationType, g.locationId, e.target.value as Level)} aria-label="Access level">
-                      {(Object.keys(LEVEL_LABEL) as Level[]).map((l) => <option key={l} value={l}>{LEVEL_LABEL[l]}</option>)}
-                    </select>
-                    <button className="icon-btn" disabled={busy} onClick={() => setAt(g.locationType, g.locationId, null)} aria-label="Remove access"><X className="ic" /></button>
-                  </>
-                ) : <span className="muted">{LEVEL_LABEL[g.level]}</span>}
-              </div>
-            ))}
-            {viaTeams.map((g) => {
-              const t = s.teams.find((x) => x.id === g.memberId)!;
-              return (
-                <div className="acc__r acc__r--team" key={'t' + g.memberId + g.locationId}>
-                  <span className="acc__path"><small>{g.locationType}</small>{loc(g)?.path ?? 'A location you cannot see'}</span>
-                  <span className="muted">{LEVEL_LABEL[g.level]} via <i className="tdot" style={{ background: t.color }} /> {t.name}</span>
-                </div>
-              );
-            })}
-          </div>
-          {manage && (
-            <div className="acc__add">
-              <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Share a location">
-                <option value="">Share a space, folder or list…</option>
-                {locs.filter((l) => !own.some((g) => g.locationType === l.type && g.locationId === l.id)).map((l) => <option key={l.type + l.id} value={`${l.type}:${l.id}`}>{' '.repeat(l.depth)}{l.label}</option>)}
-              </select>
-              <select value={level} onChange={(e) => setLevel(e.target.value as Level)} aria-label="Access level">
-                {(Object.keys(LEVEL_LABEL) as Level[]).map((l) => <option key={l} value={l}>{LEVEL_LABEL[l]}</option>)}
-              </select>
-              <button className="btn btn--ghost" disabled={!pick || busy} onClick={async () => { const [t, i] = pick.split(':'); await setAt(t as LocType, i, level); setPick(''); }}><Plus className="ic" /> Share</button>
-            </div>
-          )}
-        </>
-      )}
+      {SERVER ? <PersonAccess m={m} manage={manage} /> : <p className="pp__p">Access settings need the K-OS server.</p>}
       <TeamsOf m={m} manage={manage} />
     </Section>
   );
@@ -719,13 +644,19 @@ function InviteModal({ onClose, onDone, onCreds }: { onClose: () => void; onDone
   const [text, setText] = useState('');
   const [role, setRole] = useState<Role>('member');
   const [team, setTeam] = useState('');
+  const [copyFrom, setCopyFrom] = useState('');
   const [busy, setBusy] = useState(false);
   const people = parseInvitees(text);
+  const copyAccess = async (ids: string[]) => {
+    if (!copyFrom) return;
+    for (const id of ids) await post('/api/access/copy', { targetId: id, fromId: copyFrom }).catch((e) => s.toast(errMsg(e)));
+  };
   const createAccount = async () => {
     setBusy(true);
     setErr('');
     try {
-      const r = await post<{ name: string; email: string; password: string; mustChange: boolean; signInUrl: string }>('/api/members/accounts', { ...acc, role, teamId: team || undefined, password: pw.mode === 'type' ? pw.value : undefined, mustChange });
+      const r = await post<{ name: string; email: string; password: string; mustChange: boolean; signInUrl: string; memberId: string }>('/api/members/accounts', { ...acc, role, teamId: team || undefined, password: pw.mode === 'type' ? pw.value : undefined, mustChange });
+      if (role !== 'admin' && role !== 'owner') await copyAccess([r.memberId]);
       await s.resync();
       onCreds({ title: `${r.name}'s account is ready`, items: [{ name: r.name, email: r.email, password: r.password }], mustChange: r.mustChange, signInUrl: r.signInUrl, failed: [] });
     } catch (e) {
@@ -749,6 +680,7 @@ function InviteModal({ onClose, onDone, onCreds }: { onClose: () => void; onDone
       }
     }
     if (team && ids.length) await post('/api/members/bulk', { action: 'addToTeam', teamId: team, ids }).catch(() => undefined);
+    if (role !== 'admin' && role !== 'owner') await copyAccess(ids);
     await s.resync();
     onDone({ title: links.length ? `${links.length} ${links.length === 1 ? 'invitation' : 'invitations'} ready` : 'No invitations sent', links, failed });
   };
@@ -800,7 +732,15 @@ function InviteModal({ onClose, onDone, onCreds }: { onClose: () => void; onDone
           </select>
         </label>
       </div>
-      <p className="pp__hint" style={{ margin: 0 }}>{ROLE_HELP[role]}.{mode === 'link' ? ' Links work for 14 days.' : ''}</p>
+      {SERVER && role !== 'admin' && role !== 'owner' && (
+        <label className="fl"><span>Access, optional</span>
+          <select value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}>
+            <option value="">{s.memberAccess === 'closed' || role === 'guest' ? 'Nothing yet: I will give access later' : 'Member default only'}</option>
+            {s.members.filter((m) => m.status !== 'removed' && m.role !== 'owner' && m.role !== 'admin').map((m) => <option key={m.id} value={m.id}>Same access as {m.name}</option>)}
+          </select>
+        </label>
+      )}
+      <p className="pp__hint" style={{ margin: 0 }}>{roleHelp(role, s.memberAccess)}.{mode === 'link' ? ' Links work for 14 days.' : ''}</p>
       {mode === 'account' && <PasswordChoice pw={pw} setPw={setPw} mustChange={mustChange} setMustChange={setMustChange} />}
       {err && <p className="auth__err">{err}</p>}
     </Modal>

@@ -10,7 +10,14 @@ export class ApiError extends Error {
   }
 }
 
+/** While previewing K-OS as someone else, nothing may be changed. */
+let readOnly = false;
+export const setReadOnly = (v: boolean) => {
+  readOnly = v;
+};
+
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  if (readOnly && method !== 'GET') throw new ApiError(0, 'You are previewing as someone else. Exit the preview to make changes.');
   let res: Response;
   try {
     res = await fetch(path, {

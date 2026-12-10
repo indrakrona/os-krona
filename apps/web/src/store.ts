@@ -1,11 +1,11 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
-import type { Filters, Folder, GroupBy, List, Member, Notice, Route, Space, Status, Task, ViewKind, FieldDef, Level, Grant, Team } from './types';
+import type { Filters, Folder, GroupBy, List, Member, Notice, Route, Space, Status, Task, ViewKind, FieldDef, Level, Grant, Team, MemberAccess } from './types';
 import { buildSeed, defaultStatuses, ME } from './data/seed';
 import { dueLabel, uid } from './lib/util';
 import type { SortBy } from './lib/view';
 import { cascadeShift } from './lib/deps';
-import { SERVER, del, get as apiGet, patch as apiPatch, post } from './lib/api';
+import { SERVER, del, get as apiGet, patch as apiPatch, post, setReadOnly } from './lib/api';
 
 const safeStorage: StateStorage = {
   getItem: (k) => {
@@ -46,7 +46,7 @@ export interface Profile {
 
 export interface Bootstrap {
   me: Member & Profile;
-  workspace: { id: string; name: string; mail?: boolean };
+  workspace: { id: string; name: string; mail?: boolean; memberAccess?: MemberAccess };
   members: Member[];
   teams: Team[];
   spaces: Space[];
@@ -79,6 +79,12 @@ interface Data {
   mailOn: boolean;
   /** My running timer, if any. */
   timer: Timer | null;
+  /** Where members start (workspace setting). */
+  memberAccess: MemberAccess;
+  /** Previewing K-OS as this person (owners and admins), read-only. */
+  previewAs: string | null;
+  /** Who started the preview (their own id). */
+  previewBy: string | null;
 }
 
 export interface Timer {
@@ -145,6 +151,8 @@ interface Actions {
   addNotice: (n: Notice) => void;
   setOnline: (v: boolean) => void;
   startTimer: (taskId: string) => Promise<void>;
+  startPreview: (memberId: string) => Promise<void>;
+  stopPreview: () => Promise<void>;
   stopTimer: () => Promise<void>;
 }
 
@@ -213,8 +221,8 @@ const initialUI = (): UI => ({
 
 const initialData = (): Data =>
   SERVER
-    ? { members: [], spaces: [], folders: [], lists: [], tasks: [], notices: [], nextKey: 1, meId: '', workspaceName: '', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [], teams: [], mailOn: false, timer: null }
-    : { ...buildSeed(), meId: ME, workspaceName: 'Krona', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [], teams: [], mailOn: false, timer: null };
+    ? { members: [], spaces: [], folders: [], lists: [], tasks: [], notices: [], nextKey: 1, meId: '', workspaceName: '', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [], teams: [], mailOn: false, timer: null, memberAccess: 'open-full', previewAs: null, previewBy: null }
+    : { ...buildSeed(), meId: ME, workspaceName: 'Krona', profile: { notifyEmail: true, notifyDigest: true }, levels: {}, grants: [], teams: [], mailOn: false, timer: null, memberAccess: 'open-full', previewAs: null, previewBy: null };
 
 /* ---------------------------------------------------------------- server sync */
 
@@ -556,15 +564,33 @@ export const useStore = create<Store>()(
             teams: b.teams ?? [],
             mailOn: !!b.workspace.mail,
             timer: b.timer ?? null,
+            memberAccess: b.workspace.memberAccess ?? 'open-full',
             route: exists(s.route) ? s.route : { kind: 'home' },
             openTaskId: s.openTaskId && (b.tasks.some((t) => t.id === s.openTaskId) || drafts.has(s.openTaskId)) ? s.openTaskId : null,
             favorites: s.favorites.filter((f) => b.lists.some((l) => l.id === f)),
           };
         }),
+      startPreview: async (memberId) => {
+        try {
+          const realMe = get().previewAs ? null : get().meId;
+          const b = await apiGet<Bootstrap>(`/api/access/preview/${memberId}`);
+          setReadOnly(true);
+          get().loadBootstrap(b);
+          set({ previewAs: memberId, previewBy: realMe ?? get().previewBy, route: { kind: 'mytasks' }, openTaskId: null });
+        } catch (e) {
+          get().toast((e as Error).message);
+        }
+      },
+      stopPreview: async () => {
+        setReadOnly(false);
+        set({ previewAs: null, previewBy: null, route: { kind: 'people' } });
+        await get().resync();
+      },
       resync: async () => {
         if (!SERVER) return;
         try {
-          get().loadBootstrap(await apiGet<Bootstrap>('/api/bootstrap'));
+          const p = get().previewAs;
+          get().loadBootstrap(await apiGet<Bootstrap>(p ? `/api/access/preview/${p}` : '/api/bootstrap'));
         } catch {
           /* offline: keep what we have */
         }

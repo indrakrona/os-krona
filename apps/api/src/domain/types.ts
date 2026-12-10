@@ -183,7 +183,27 @@ export interface Grant {
   /** A person's id, or a team's id when principal is 'team'. */
   memberId: string;
   principal?: 'member' | 'team';
-  level: Level;
+  level: GrantLevel;
+}
+
+/** 'none' shuts someone out of a place they would otherwise see. */
+export type GrantLevel = 'none' | Level;
+/**
+ * Where members start: 'closed' = only what they are given (like guests);
+ * 'open-edit' / 'open-full' = every place that is not private, at Edit or Full.
+ */
+export type MemberAccess = 'closed' | 'open-edit' | 'open-full';
+
+export interface AccessEvent {
+  id: string;
+  actorId: string;
+  locationType: 'space' | 'folder' | 'list';
+  locationId: string;
+  principal: 'member' | 'team';
+  memberId: string;
+  from: GrantLevel | null;
+  to: GrantLevel | null;
+  at: string;
 }
 
 export type RepeatEvery = 'day' | 'week' | '2weeks' | 'month' | 'year';

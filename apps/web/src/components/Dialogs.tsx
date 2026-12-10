@@ -4,7 +4,8 @@ import { ArrowDown, ArrowUp, Check, Lock, Plus, Trash2 } from 'lucide-react';
 import { useStore, statusesForList } from '../store';
 import { Modal } from './ui';
 import { STATUS_COLORS } from '../data/seed';
-import type { FieldType, Status, StatusGroup, Level } from '../types';
+import type { FieldType, Status, StatusGroup, GrantLevel } from '../types';
+import { GRANT_LABEL, GRANT_ORDER, effective } from '../lib/access';
 import { patch as apiPatch, put as apiPut } from '../lib/api';
 import { Avatar } from './ui';
 import { uid } from '../lib/util';
@@ -393,7 +394,7 @@ function FieldDialog({ listId, onClose }: { listId: string; onClose: () => void 
   );
 }
 
-const LEVEL_LABEL: Record<Level, string> = { view: 'Can view', comment: 'Can comment', edit: 'Can edit', full: 'Full access' };
+const LEVEL_LABEL: Record<GrantLevel, string> = { none: 'No access', view: 'Can view', comment: 'Can comment', edit: 'Can edit', full: 'Full access' };
 
 function ShareDialog({ kind, id, onClose }: { kind: Kind; id: string; onClose: () => void }) {
   const s = useStore();
@@ -404,6 +405,29 @@ function ShareDialog({ kind, id, onClose }: { kind: Kind; id: string; onClose: (
   const [busy, setBusy] = useState(false);
   const candidates = s.members.filter((m) => m.role !== 'owner' && m.role !== 'admin' && m.status !== 'removed' && !rows.some((r) => r.principal === 'member' && r.memberId === m.id));
   const teamCandidates = s.teams.filter((t) => !rows.some((r) => r.principal === 'team' && r.memberId === t.id));
+  // Everyone who can open it with the settings as they stand in this dialog (unsaved changes included).
+  const sim = (isPrivate: boolean) => {
+    const t = {
+      ...s,
+      spaces: s.spaces.map((x) => (kind === 'space' && x.id === id ? { ...x, isPrivate } : x)),
+      folders: s.folders.map((x) => (kind === 'folder' && x.id === id ? { ...x, isPrivate } : x)),
+      lists: s.lists.map((x) => (kind === 'list' && x.id === id ? { ...x, isPrivate } : x)),
+      grants: [...s.grants.filter((g) => !(g.locationType === kind && g.locationId === id)), ...rows.map((r) => ({ ...r, locationType: kind, locationId: id }))],
+    };
+    return s.members
+      .filter((m) => m.status !== 'removed' && m.role !== 'owner' && m.role !== 'admin')
+      .map((m) => ({ m, e: effective(t, s.memberAccess, { kind: 'member', id: m.id }, kind, id) }))
+      .filter((x) => x.e.level);
+  };
+  const canOpen = sim(priv);
+  const lose = priv && !loc?.isPrivate ? sim(false).length - canOpen.length : 0;
+  const groups = [
+    { label: 'Set here', items: canOpen.filter((x) => x.e.why === 'Set here') },
+    { label: 'Through a team', items: canOpen.filter((x) => x.e.why.startsWith('Through')) },
+    { label: 'Passed down from above', items: canOpen.filter((x) => x.e.why.startsWith('Set on')) },
+    { label: 'Member default', items: canOpen.filter((x) => x.e.why === 'Member default') },
+  ].filter((g) => g.items.length);
+  const admins = s.members.filter((m) => (m.role === 'owner' || m.role === 'admin') && m.status !== 'removed').length;
   const save = async () => {
     setBusy(true);
     try {
@@ -421,7 +445,7 @@ function ShareDialog({ kind, id, onClose }: { kind: Kind; id: string; onClose: (
     <Modal
       wide
       title={`Share "${loc?.name ?? ''}"`}
-      sub="Owners and admins always have access. Members see everything that is not private. Guests see only what you share with them here."
+      sub={`Owners and admins always have access. ${s.memberAccess === 'closed' ? 'Members and guests see only what is shared with them' : 'Members see everything that is not private. Guests see only what you share with them'}. No access shuts one person out.`}
       onClose={onClose}
       footer={
         <>
@@ -434,6 +458,7 @@ function ShareDialog({ kind, id, onClose }: { kind: Kind; id: string; onClose: (
         <input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} />
         <Lock className="ic" /> Private: only people listed below, plus owners and admins
       </label>
+      {priv && !loc?.isPrivate && lose > 0 && <p className="warnline">{lose} {lose === 1 ? 'person' : 'people'} will no longer see this.</p>}
       <div className="fl">
         <span>People and teams with explicit access</span>
         {rows.length === 0 && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{priv ? 'No one yet besides owners and admins.' : 'No one has explicit access. Members already see this; add guests to share it with clients.'}</p>}
@@ -444,15 +469,15 @@ function ShareDialog({ kind, id, onClose }: { kind: Kind; id: string; onClose: (
             <div key={r.principal + r.memberId} className="share-row">
               {t ? <span className="team-sq" style={{ background: t.color }} /> : <Avatar m={m} size="sm" />}
               <span className="share-row__name">{t ? <>{t.name}<span className="muted"> · team of {t.memberIds.length}</span></> : <>{m?.name}{m?.role === 'guest' ? <span className="muted"> · guest</span> : null}</>}</span>
-              <select value={r.level} onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, level: e.target.value as Level } : y)))} aria-label={`Access for ${t?.name ?? m?.name}`}>
-                {(Object.keys(LEVEL_LABEL) as Level[]).map((l) => <option key={l} value={l}>{LEVEL_LABEL[l]}</option>)}
+              <select value={r.level} onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, level: e.target.value as GrantLevel } : y)))} aria-label={`Access for ${t?.name ?? m?.name}`}>
+                {GRANT_ORDER.filter((l) => !(m?.role === 'guest' && (l === 'edit' || l === 'full'))).map((l) => <option key={l} value={l}>{LEVEL_LABEL[l]}</option>)}
               </select>
               <button type="button" className="btn btn--quiet" onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>Remove</button>
             </div>
           );
         })}
         {candidates.length + teamCandidates.length > 0 && (
-          <div className="share-row">
+          <div className="share-row share-row--add">
             <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Add a person or team" style={{ flex: 1 }}>
               <option value="">Add a person or team…</option>
               {teamCandidates.length > 0 && <optgroup label="Teams">{teamCandidates.map((t) => <option key={t.id} value={`team:${t.id}`}>{t.name} ({t.memberIds.length})</option>)}</optgroup>}
@@ -461,6 +486,23 @@ function ShareDialog({ kind, id, onClose }: { kind: Kind; id: string; onClose: (
             <button type="button" className="btn btn--ghost" disabled={!pick} onClick={() => { const [principal, memberId] = pick.split(':') as ['member' | 'team', string]; setRows((x) => [...x, { memberId, principal, level: 'comment' }]); setPick(''); }}>Add</button>
           </div>
         )}
+      </div>
+      <div className="fl">
+        <span>Who can open it ({canOpen.length + admins})</span>
+        <div className="whocan">
+          {groups.map((g) => (
+            <div key={g.label} className="whocan__g">
+              <b>{g.label}</b>
+              {g.items.map(({ m, e }) => (
+                <span key={m.id} className="whocan__p" title={e.why}>
+                  <Avatar m={m} size="sm" /> {m.name}
+                  <small>{GRANT_LABEL[e.level!]}{m.role === 'guest' ? ' · Guest' : ''}{g.label === 'Through a team' || g.label === 'Passed down from above' ? ` · ${e.why.replace(/^Through /, '').replace(/^Set on /, 'from ')}` : ''}</small>
+                </span>
+              ))}
+            </div>
+          ))}
+          <div className="whocan__g"><b>Owners and admins</b><span className="muted">{admins} with Full access everywhere</span></div>
+        </div>
       </div>
     </Modal>
   );

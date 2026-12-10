@@ -109,6 +109,9 @@ export const MEMBER_COLORS = ['#3b6fd8', '#1f9aa3', '#7b5cd6', '#d8912b', '#2f9e
 
 export const LEVELS = ['view', 'comment', 'edit', 'full'] as const;
 export type Level = (typeof LEVELS)[number];
+/** What a grant can say: a level, or 'none' to shut someone out of a place they would otherwise see. */
+export const GRANT_LEVELS = ['none', ...LEVELS] as const;
+export type GrantLevel = (typeof GRANT_LEVELS)[number];
 export const atLeast = (have: Level | null, need: Level) => !!have && LEVELS.indexOf(have) >= LEVELS.indexOf(need);
 
 const DONE_GROUPS = ['done', 'closed'];

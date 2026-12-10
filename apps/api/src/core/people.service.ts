@@ -9,7 +9,7 @@ import { MailService, emailHtml, escapeHtml } from './mail.service';
 import { RealtimeGateway } from './realtime.gateway';
 import { WorkspaceService } from './workspace.service';
 import { memberEvent } from './events';
-import { LEVELS, MEMBER_COLORS, initialsOf, uid } from '../domain/logic';
+import { GRANT_LEVELS, MEMBER_COLORS, initialsOf, uid } from '../domain/logic';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const HOUR = 36e5;
@@ -267,7 +267,7 @@ export class PeopleService {
         const other = grants.find((x) => x.memberId === keep.id && x.locationType === g.locationType && x.locationId === g.locationId);
         if (!other) await tx.update(schema.grants).set({ memberId: keep.id }).where(eq(schema.grants.id, g.id));
         else {
-          if (LEVELS.indexOf(g.level) > LEVELS.indexOf(other.level)) await tx.update(schema.grants).set({ level: g.level }).where(eq(schema.grants.id, other.id));
+          if (GRANT_LEVELS.indexOf(g.level) > GRANT_LEVELS.indexOf(other.level)) await tx.update(schema.grants).set({ level: g.level }).where(eq(schema.grants.id, other.id));
           await tx.delete(schema.grants).where(eq(schema.grants.id, g.id));
         }
       }

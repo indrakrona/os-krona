@@ -1,11 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { schema, type DB } from '../db';
 import { DB_TOKEN, bad, notFound, str, type MemberRow } from './base';
-import { AccessService, type Ctx, type LocType } from './access.service';
+import { AccessService, type Ctx } from './access.service';
 import { RealtimeGateway } from './realtime.gateway';
 import { DriveService } from '../drive/drive.service';
-import { cleanId, defaultStatuses, LEVELS, mapStatus, statusesForList, uid, type Level } from '../domain/logic';
+import { cleanId, defaultStatuses, mapStatus, statusesForList } from '../domain/logic';
 import type { FieldDef, Status, StatusGroup } from '../domain/types';
 
 const GROUPS: StatusGroup[] = ['notstarted', 'active', 'done', 'closed'];
@@ -208,28 +208,5 @@ export class StructureService {
   }
 
   /** Replace who has explicit access to one space, folder or list. */
-  async setGrants(me: MemberRow, type: LocType, id: string, raw: unknown) {
-    if (!['space', 'folder', 'list'].includes(type)) throw bad('Unknown location type');
-    const ctx = await this.access.load(me);
-    this.access.require(ctx, type, id, 'full');
-    const rows = (Array.isArray(raw) ? raw : []).slice(0, 200).map((g) => {
-      const x = g as { memberId?: string; level?: string; principal?: string };
-      if (!LEVELS.includes(x.level as Level)) throw bad('Unknown access level');
-      const principal: 'member' | 'team' = x.principal === 'team' ? 'team' : 'member';
-      return { id: uid('g-'), workspaceId: me.workspaceId, locationType: type, locationId: id, memberId: str(x.memberId, 64), principal, level: x.level as Level };
-    });
-    const people = rows.filter((r) => r.principal === 'member').map((r) => r.memberId);
-    const teamIds = rows.filter((r) => r.principal === 'team').map((r) => r.memberId);
-    if (people.length) {
-      const found = await this.db.select({ id: schema.members.id }).from(schema.members).where(and(eq(schema.members.workspaceId, me.workspaceId), inArray(schema.members.id, people)));
-      if (found.length !== new Set(people).size) throw bad('One of those people is not in this workspace');
-    }
-    if (teamIds.length) {
-      const found = await this.db.select({ id: schema.teams.id }).from(schema.teams).where(and(eq(schema.teams.workspaceId, me.workspaceId), inArray(schema.teams.id, teamIds)));
-      if (found.length !== new Set(teamIds).size) throw bad('One of those teams is not in this workspace');
-    }
-    await this.db.delete(schema.grants).where(and(eq(schema.grants.locationType, type), eq(schema.grants.locationId, id)));
-    if (rows.length) await this.db.insert(schema.grants).values(rows);
-    return this.done(me.workspaceId);
-  }
+
 }

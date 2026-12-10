@@ -13,6 +13,7 @@ import { MyTasksView } from './components/HomeView';
 import { PersonalDashboard } from './components/PersonalDashboard';
 import { CompanyDashboard } from './components/CompanyDashboard';
 import { SettingsView } from './components/SettingsView';
+import { PreviewBar } from './components/AccessViews';
 import { InboxView } from './components/InboxView';
 import { TaskPanel } from './components/TaskPanel';
 import { SearchPalette } from './components/SearchPalette';
@@ -102,6 +103,7 @@ export function App() {
   const route = useStore((s) => s.route);
   const searchOpen = useStore((s) => s.searchOpen);
   const toasts = useStore((s) => s.toasts);
+  const previewing = useStore((s) => !!s.previewAs);
   const dismiss = useStore((s) => s.dismissToast);
 
   // Hash routing: read on load and on hashchange, write when the route changes.
@@ -138,10 +140,11 @@ export function App() {
   }, []);
 
   return (
-    <div className="app">
+    <div className={previewing ? 'app app--preview' : 'app'}>
+      <PreviewBar />
       <Sidebar />
       <main className="main">
-        {route.kind === 'home' ? (SERVER ? <PersonalDashboard /> : <MyTasksView />) : route.kind === 'mytasks' ? <MyTasksView /> : route.kind === 'company' ? <CompanyDashboard /> : route.kind === 'settings' ? <SettingsView /> : route.kind === 'inbox' ? <InboxView /> : route.kind === 'people' ? <PeopleView /> : route.kind === 'import' ? <ImportView /> : route.kind === 'drive' ? <DriveView /> : <LocationView route={route} />}
+        {route.kind === 'home' ? (SERVER && !previewing ? <PersonalDashboard /> : <MyTasksView />) : route.kind === 'mytasks' ? <MyTasksView /> : route.kind === 'company' ? <CompanyDashboard /> : route.kind === 'settings' ? <SettingsView /> : route.kind === 'inbox' ? <InboxView /> : route.kind === 'people' ? <PeopleView /> : route.kind === 'import' ? <ImportView /> : route.kind === 'drive' ? <DriveView /> : <LocationView route={route} />}
       </main>
       <TaskPanel />
       {searchOpen && <SearchPalette />}
