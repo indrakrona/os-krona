@@ -116,11 +116,15 @@ export function LocationView({ route }: { route: Route }) {
         title={title ?? 'Not found'}
         actions={
           <>
-            {route.kind === 'list' && (
-              <button className={cx('icon-btn', s.favorites.includes(route.id) && 'is-on')} onClick={() => s.toggleFavorite(route.id)} aria-label="Favorite" title={s.favorites.includes(route.id) ? 'Remove from favorites' : 'Add to favorites'}>
-                <Star className="ic" style={s.favorites.includes(route.id) ? { fill: 'currentColor' } : undefined} />
-              </button>
-            )}
+            {(route.kind === 'list' || route.kind === 'folder' || route.kind === 'space') && (() => {
+              const key = `${route.kind}:${route.id}`;
+              const on = s.favorites.includes(key);
+              return (
+                <button className={cx('icon-btn', on && 'is-on')} onClick={() => s.toggleFavorite(key)} aria-label={on ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={on} title={on ? 'Remove from favorites' : 'Add to favorites'}>
+                  <Star className="ic" style={on ? { fill: 'currentColor' } : undefined} />
+                </button>
+              );
+            })()}
             {kind && full && (
               <button className="icon-btn" onClick={(e) => more.toggle(e.currentTarget)} aria-label="More actions">
                 <MoreHorizontal className="ic" />

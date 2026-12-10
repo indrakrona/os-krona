@@ -32,6 +32,8 @@ export const members = pgTable(
     /** When the last invitation was sent. Null for people added by an import who were never invited. */
     invitedAt: ts('invited_at'),
     lastActiveAt: ts('last_active_at'),
+    /** Personal settings: favourites ('space:id' / 'folder:id' / 'list:id'), sidebar space order, tray task ids. */
+    prefs: jsonb('prefs').notNull().$type<{ favorites?: string[]; spaceOrder?: string[]; tray?: string[] }>().default({}),
     /** Set when this record was merged into another person; the record stays for history. */
     mergedInto: text('merged_into'),
     /** Set when an admin chose the password: the person picks their own at first sign-in. */

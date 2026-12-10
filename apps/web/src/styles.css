@@ -1224,3 +1224,34 @@ button.acell:hover:not(:disabled) { border-color: var(--line-2); background: var
 .dot--done { background: #2f9e6b; }
 .dot--failed, .dot--interrupted { background: var(--coral); }
 .dot--running { background: var(--ink); }
+
+/* ---------- Favourites, space order ---------- */
+.fav-sub { color: var(--side-muted); font-size: 12px; }
+.space-drop { position: relative; }
+.space-drop.is-dragging { opacity: 0.45; }
+.space-drop.drop-before::before, .space-drop.drop-after::after { content: ''; position: absolute; left: 12px; right: 12px; height: 2px; background: var(--coral); z-index: 2; }
+.space-drop.drop-before::before { top: -1px; }
+.space-drop.drop-after::after { bottom: -1px; }
+.space-drop > .tree-row[draggable] { cursor: grab; }
+.space-drop > .tree-row[draggable]:active { cursor: grabbing; }
+
+/* ---------- Tray ---------- */
+.tray { flex: none; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 12px 6px 16px; border-top: 1px solid var(--line); background: var(--panel); box-shadow: 0 -6px 18px rgba(22, 23, 29, 0.05); }
+.tray.is-min { min-height: 36px; padding-top: 2px; padding-bottom: 2px; }
+.tray__label { flex: none; display: inline-flex; align-items: center; gap: 6px; font: 700 12.5px var(--h); color: var(--text); padding: 4px 6px; }
+.tray__label .ic { width: 14px; height: 14px; }
+.tray__label .ic:first-child { color: var(--coral); }
+.tray__n { font: 600 11px var(--h); color: var(--muted); }
+.tray__items { flex: 1; min-width: 0; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: thin; padding: 2px 0; }
+.tray__chip { flex: none; display: flex; align-items: center; max-width: 260px; border: 1px solid var(--line-2); background: var(--bg); }
+.tray__chip:hover { border-color: var(--text); }
+.tray__chip.is-on { border-color: var(--ink); box-shadow: inset 0 -2px 0 var(--coral); }
+.tray__chip.is-done .tray__name { text-decoration: line-through; color: var(--muted); }
+.tray__open { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 4px 6px 10px; text-align: left; }
+.tray__dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.tray__name { font: 600 12.5px var(--h); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tray__due { flex: none; font-size: 11.5px; color: var(--muted); }
+.tray__due.is-late { color: var(--coral-d); font-weight: 600; }
+.tray__x { width: 26px; height: 30px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.tray__x:hover { color: var(--text); }
+.tray__x .ic { width: 13px; height: 13px; }

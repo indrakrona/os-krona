@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { CalendarClock, CalendarDays, CircleDot, Flag, FolderInput, MoreHorizontal, Plus, Tag, Trash2, Users, X, ArrowUpRight, ListChecks, Hash, Type, Link2, ToggleLeft, CornerLeftUp, Paperclip, Repeat as RepeatIcon } from 'lucide-react';
+import { CalendarClock, CalendarDays, CircleDot, Flag, FolderInput, MoreHorizontal, Plus, Tag, Trash2, Users, X, ArrowUpRight, ListChecks, Hash, Type, Link2, ToggleLeft, CornerLeftUp, Paperclip, Repeat as RepeatIcon, Pin } from 'lucide-react';
 import { useStore, levelOf, can } from '../store';
 import type { FieldDef, Task, FieldType } from '../types';
 import { Attachments, MAX_FILE, fileSize, uploadFile } from './Attachments';
@@ -79,6 +79,7 @@ function PanelBody({ t, close }: { t: Task; close: () => void }) {
     s.navigate(r);
   };
 
+  const inTray = s.tray.includes(t.id);
   return (
     <>
       <div className="tp__h">
@@ -88,6 +89,9 @@ function PanelBody({ t, close }: { t: Task; close: () => void }) {
           {list && (<><span aria-hidden>/</span><button onClick={() => goto({ kind: 'list', id: list.id })}>{list.name}</button></>)}
         </div>
         <span className="tp__key" title="Task ID">KR-{t.key}</span>
+        <button className={cx('icon-btn', inTray && 'is-on')} onClick={() => s.toggleTray(t.id)} aria-pressed={inTray} aria-label={inTray ? 'Take off the tray' : 'Pin to the tray'} title={inTray ? 'Take off the tray' : 'Pin to the tray: keep it at the bottom of every page'}>
+          <Pin className="ic" style={inTray ? { fill: 'currentColor' } : undefined} />
+        </button>
         {!readOnly && <button className="icon-btn" onClick={(e) => more.toggle(e.currentTarget)} aria-label="Task actions"><MoreHorizontal className="ic" /></button>}
         <button className="icon-btn" onClick={close} aria-label="Close task"><X className="ic" /></button>
       </div>

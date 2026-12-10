@@ -870,3 +870,14 @@ test('ClickUp sync: remembers the connection, syncs only changes, shows status, 
   assert.equal((await owner.del('/api/import/clickup/settings')).status, 200);
   assert.equal((await owner.post('/api/import/clickup/sync', {})).status, 400);
 });
+
+test('personal settings: favourites, space order and tray follow the person', async () => {
+  const r = await owner.patch('/api/me/prefs', { favorites: ['space:sp-1', 'list:l-2', 'list:l-2', 'bogus'], spaceOrder: ['sp-2', 'sp-1'], tray: ['t-1'] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.favorites, ['space:sp-1', 'list:l-2'], 'duplicates and junk dropped');
+  const b = (await owner.get('/api/bootstrap')).body;
+  assert.deepEqual(b.prefs, { favorites: ['space:sp-1', 'list:l-2'], spaceOrder: ['sp-2', 'sp-1'], tray: ['t-1'] });
+  await owner.patch('/api/me/prefs', { tray: [] });
+  assert.deepEqual((await owner.get('/api/bootstrap')).body.prefs.favorites, ['space:sp-1', 'list:l-2'], 'other lists untouched');
+  assert.deepEqual((await member.get('/api/bootstrap')).body.prefs.favorites, [], 'each person has their own');
+});

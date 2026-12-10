@@ -127,6 +127,11 @@ export class WorkspaceController {
     return this.data.bootstrap(me);
   }
 
+  @Patch('me/prefs')
+  prefs(@Me() me: MemberRow, @Body() b: B) {
+    return this.ws.updatePrefs(me, b);
+  }
+
   @Patch('me')
   updateMe(@Me() me: MemberRow, @Body() b: B) {
     return this.ws.updateMe(me, b);

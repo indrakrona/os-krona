@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
-import type { Filters, Folder, GroupBy, List, Member, Notice, Route, Space, Status, Task, ViewKind, FieldDef, Level, Grant, Team, MemberAccess } from './types';
+import type { Filters, Folder, GroupBy, List, Member, Notice, Route, Space, Status, Task, ViewKind, FieldDef, Level, Grant, Team, MemberAccess, Prefs } from './types';
 import { buildSeed, defaultStatuses, ME } from './data/seed';
 import { dueLabel, uid } from './lib/util';
 import type { SortBy } from './lib/view';
@@ -58,6 +58,7 @@ export interface Bootstrap {
   grants: Grant[];
   nextKey: number;
   timer?: Timer | null;
+  prefs?: Prefs;
 }
 
 interface Data {
@@ -104,7 +105,12 @@ interface UI {
   searchOpen: boolean;
   sidebarOpen: boolean;
   expanded: Record<string, boolean>;
+  /** 'space:<id>', 'folder:<id>' or 'list:<id>'. */
   favorites: string[];
+  /** My order of spaces in the sidebar. */
+  spaceOrder: string[];
+  /** Tasks pinned to my tray. */
+  tray: string[];
   toasts: Toast[];
   online: boolean;
 }
@@ -121,7 +127,10 @@ interface Actions {
   setSearchOpen: (v: boolean) => void;
   setSidebarOpen: (v: boolean) => void;
   toggleExpanded: (id: string, force?: boolean) => void;
-  toggleFavorite: (id: string) => void;
+  /** key = 'space:<id>', 'folder:<id>' or 'list:<id>'. */
+  toggleFavorite: (key: string) => void;
+  setSpaceOrder: (ids: string[]) => void;
+  toggleTray: (taskId: string) => void;
   toast: (text: string, undo?: () => void) => void;
   dismissToast: (id: string) => void;
 
@@ -214,7 +223,9 @@ const initialUI = (): UI => ({
   searchOpen: false,
   sidebarOpen: false,
   expanded: SERVER ? {} : { 'sp-clients': true, 'f-plus500': true, 'sp-biz': true, 'f-proposal': true },
-  favorites: SERVER ? [] : ['l-p5-cal', 'l-biz-pipe'],
+  favorites: SERVER ? [] : ['list:l-p5-cal', 'list:l-biz-pipe'],
+  spaceOrder: [],
+  tray: [],
   toasts: [],
   online: true,
 });
@@ -297,8 +308,24 @@ export const useStore = create<Store>()(
       setSearchOpen: (v) => set({ searchOpen: v }),
       setSidebarOpen: (v) => set({ sidebarOpen: v }),
       toggleExpanded: (id, force) => set((s) => ({ expanded: { ...s.expanded, [id]: force ?? !s.expanded[id] } })),
-      toggleFavorite: (id) =>
-        set((s) => ({ favorites: s.favorites.includes(id) ? s.favorites.filter((x) => x !== id) : [...s.favorites, id] })),
+      toggleFavorite: (key) => {
+        const was = get().favorites;
+        const next = was.includes(key) ? was.filter((x) => x !== key) : [...was, key];
+        set({ favorites: next });
+        if (SERVER) apiPatch('/api/me/prefs', { favorites: next }).catch((e) => { set({ favorites: was }); get().toast((e as Error).message); });
+      },
+      setSpaceOrder: (ids) => {
+        const was = get().spaceOrder;
+        set({ spaceOrder: ids });
+        if (SERVER) apiPatch('/api/me/prefs', { spaceOrder: ids }).catch((e) => { set({ spaceOrder: was }); get().toast((e as Error).message); });
+      },
+      toggleTray: (taskId) => {
+        const was = get().tray;
+        if (!was.includes(taskId) && was.length >= 20) return get().toast('The tray holds 20 tasks. Remove one first.');
+        const next = was.includes(taskId) ? was.filter((x) => x !== taskId) : [...was, taskId];
+        set({ tray: next });
+        if (SERVER) apiPatch('/api/me/prefs', { tray: next }).catch((e) => { set({ tray: was }); get().toast((e as Error).message); });
+      },
       toast: (text, undo) => {
         const id = uid('to-');
         set((s) => ({ toasts: [...s.toasts.slice(-2), { id, text, undo }] }));
@@ -567,7 +594,9 @@ export const useStore = create<Store>()(
             memberAccess: b.workspace.memberAccess ?? 'open-full',
             route: exists(s.route) ? s.route : { kind: 'home' },
             openTaskId: s.openTaskId && (b.tasks.some((t) => t.id === s.openTaskId) || drafts.has(s.openTaskId)) ? s.openTaskId : null,
-            favorites: s.favorites.filter((f) => b.lists.some((l) => l.id === f)),
+            favorites: b.prefs ? (b.prefs.favorites.length ? b.prefs.favorites : legacyFavorites(s.favorites, b)) : s.favorites,
+            spaceOrder: b.prefs ? b.prefs.spaceOrder : s.spaceOrder,
+            tray: b.prefs ? b.prefs.tray : s.tray,
           };
         }),
       startPreview: async (memberId) => {
@@ -634,7 +663,7 @@ export const useStore = create<Store>()(
         sortBy: s.sortBy,
         showClosed: s.showClosed,
         expanded: s.expanded,
-        favorites: s.favorites,
+        ...(SERVER ? {} : { favorites: s.favorites }),
       }),
     },
   ),
@@ -686,4 +715,14 @@ export function isAdmin(s: Pick<Data, 'members' | 'meId'>) {
   if (!SERVER) return true;
   const r = s.members.find((m) => m.id === s.meId)?.role;
   return r === 'owner' || r === 'admin';
+}
+
+/**
+ * Favourites used to live only in this browser, as bare list ids. The first time the server has none,
+ * bring those over (as 'list:<id>') and save them to the account.
+ */
+function legacyFavorites(local: string[], b: Bootstrap) {
+  const moved = local.filter((f) => !f.includes(':') && b.lists.some((l) => l.id === f)).map((id) => `list:${id}`);
+  if (moved.length) void apiPatch('/api/me/prefs', { favorites: moved }).catch(() => undefined);
+  return moved;
 }

@@ -127,6 +127,21 @@ export class WorkspaceService {
     return { ok: true };
   }
 
+  /** Favourites, sidebar space order and tray: each list replaced as sent. */
+  async updatePrefs(me: MemberRow, raw: Record<string, unknown>) {
+    const [row] = await this.db.select({ prefs: schema.members.prefs }).from(schema.members).where(eq(schema.members.id, me.id));
+    const prefs = { ...(row?.prefs ?? {}) };
+    const clean = (v: unknown, max: number, re: RegExp) => {
+      if (!Array.isArray(v)) throw bad('Send a list');
+      return [...new Set(v.map((x) => String(x).slice(0, 80)).filter((x) => re.test(x)))].slice(0, max);
+    };
+    if ('favorites' in raw) prefs.favorites = clean(raw.favorites, 100, /^(space|folder|list):[\w-]+$/);
+    if ('spaceOrder' in raw) prefs.spaceOrder = clean(raw.spaceOrder, 500, /^[\w-]+$/);
+    if ('tray' in raw) prefs.tray = clean(raw.tray, 20, /^[\w-]+$/);
+    await this.db.update(schema.members).set({ prefs }).where(eq(schema.members.id, me.id));
+    return { favorites: prefs.favorites ?? [], spaceOrder: prefs.spaceOrder ?? [], tray: prefs.tray ?? [] };
+  }
+
   async updateMe(me: MemberRow, raw: Record<string, unknown>) {
     const set: Partial<typeof schema.members.$inferInsert> = {};
     if ('name' in raw) {

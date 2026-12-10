@@ -122,6 +122,7 @@ export class DataService {
       me: { ...toMember(me), notifyEmail: me.notifyEmail, notifyDigest: me.notifyDigest, mustChangePassword: me.mustChangePassword },
       workspace: { id: workspace.id, name: workspace.name, mail: !!config().smtpUrl, memberAccess: workspace.memberAccess },
       members: memberRows.filter((m) => !m.mergedInto).map(toMember),
+      prefs: { favorites: me.prefs?.favorites ?? [], spaceOrder: me.prefs?.spaceOrder ?? [], tray: me.prefs?.tray ?? [] },
       timer: await this.runningTimer(me.id),
       teams: teamRows.map((t) => ({ id: t.id, name: t.name, color: t.color, memberIds: teamLinks.filter((l) => l.teamId === t.id).map((l) => l.memberId) })),
       spaces: ctx.spaces.filter((s) => this.access.visible(ctx, 'space', s.id)).map(toSpace),

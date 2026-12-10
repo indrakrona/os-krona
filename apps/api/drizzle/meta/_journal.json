@@ -78,6 +78,13 @@
       "when": 1796871136881,
       "tag": "0010_clickup_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796872496483,
+      "tag": "0011_prefs",
+      "breakpoints": true
     }
   ]
 }

@@ -215,3 +215,13 @@ export interface Repeat {
   every: RepeatEvery;
   on: 'done' | 'schedule';
 }
+
+/** Personal settings that follow a person across devices. */
+export interface Prefs {
+  /** 'space:<id>', 'folder:<id>' or 'list:<id>', in the order shown. */
+  favorites: string[];
+  /** Space ids in the order this person put them in the sidebar. */
+  spaceOrder: string[];
+  /** Task ids pinned to the tray at the bottom of the screen. */
+  tray: string[];
+}
