@@ -102,10 +102,12 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .nav-item { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 12px 0 20px; font: 500 13.5px var(--h); color: var(--side-text); }
 .nav-item:hover { background: var(--side-hover); }
 .nav-item.is-on { background: rgba(255, 255, 255, 0.09); color: #fff; }
+.nav-item.is-on::before { content: ''; position: absolute; left: 8px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--coral); }
 .nav-item .count { margin-left: auto; min-width: 20px; height: 18px; padding: 0 6px; display: grid; place-items: center; background: var(--coral); color: #fff; font: 700 11px var(--h); }
 .tree-row { position: relative; display: flex; align-items: center; height: 32px; padding-right: 6px; color: var(--side-text); font: 500 13px var(--h); }
 .tree-row:hover { background: var(--side-hover); }
 .tree-row.is-on { background: rgba(255, 255, 255, 0.09); color: #fff; }
+.tree-row.is-on::before { content: ''; position: absolute; left: 8px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--coral); }
 .tree-row__caret { width: 20px; height: 20px; display: grid; place-items: center; color: var(--side-muted); flex: none; }
 .tree-row__caret svg { transition: transform 0.2s var(--ease); }
 .tree-row__caret.open svg { transform: rotate(90deg); }
@@ -133,6 +135,8 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font: 500 12.5px var(--h); color: var(--muted); min-height: 18px; }
 .crumbs button:hover { color: var(--text); text-decoration: underline; }
 .page-title { margin: 4px 0 0; font: 700 28px/1.15 var(--h); letter-spacing: -0.025em; color: var(--text); }
+/* The Krona full stop, in the text colour (white on dark, ink on light). */
+.page-title .stop { color: inherit; }
 .top__acts { margin-left: auto; display: flex; align-items: center; gap: 6px; padding-top: 6px; }
 .icon-btn { width: 34px; height: 34px; display: grid; place-items: center; color: var(--muted); border: 1px solid transparent; }
 .icon-btn:hover { color: var(--text); background: var(--bg-2); }
@@ -293,7 +297,7 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .day.is-over { background: color-mix(in srgb, var(--coral) 8%, var(--bg)); }
 .day__h { display: flex; align-items: center; justify-content: space-between; }
 .day__n { font: 600 12.5px var(--h); width: 24px; height: 24px; display: grid; place-items: center; }
-.day.today .day__n { background: var(--text); color: var(--bg); border-radius: 50%; }
+.day.today .day__n { background: var(--coral); color: #fff; border-radius: 50%; }
 .day__add { width: 22px; height: 22px; display: grid; place-items: center; color: var(--muted); opacity: 0; }
 .day:hover .day__add { opacity: 1; }
 .day__add:hover { color: var(--text); background: var(--bg-3); }
@@ -403,7 +407,7 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .note-row .txt b { color: var(--text); font-weight: 600; }
 .note-row .task { display: block; margin-top: 2px; font: 600 12px var(--h); color: var(--text); }
 .note-row .when { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-.note-row.unread .txt::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--text); margin-right: 7px; vertical-align: 1px; }
+.note-row.unread .txt::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--coral); margin-right: 7px; vertical-align: 1px; }
 .load-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 90px 26px; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .load-row .bar { height: 6px; background: var(--bg-3); }
 .load-row .bar i { display: block; height: 100%; background: var(--text); }
@@ -853,6 +857,8 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 /* ---------- Running timer ---------- */
 .timer-pill { margin: 8px 10px 4px; display: flex; align-items: center; gap: 8px; padding: 7px 6px 7px 12px; background: rgba(236, 80, 81, 0.14); border: 1px solid rgba(236, 80, 81, 0.35); }
 @keyframes tick { 50% { opacity: 0.35; } }
+.timer-pill__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--coral); flex: none; animation: tick 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .timer-pill__dot { animation: none; } }
 .timer-pill__task { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; color: #fff; line-height: 1.25; }
 .timer-pill__task b { font: 700 13px var(--h); font-variant-numeric: tabular-nums; }
 .timer-pill__task span { font-size: 11.5px; color: var(--side-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

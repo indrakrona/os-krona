@@ -148,6 +148,7 @@ export function TimerPill() {
   const t = s.tasks.find((x) => x.id === s.timer!.taskId);
   return (
     <div className="timer-pill">
+      <span className="timer-pill__dot" aria-hidden />
       <button className="timer-pill__task" onClick={() => t && s.openTask(t.id)} title={t?.name}>
         <b>{elapsed}</b>
         <span>{t?.name ?? 'A task'}</span>
