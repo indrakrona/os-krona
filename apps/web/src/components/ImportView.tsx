@@ -150,7 +150,7 @@ function SyncPanel({ onChange }: { onChange: () => void }) {
           <ul>
             {st.recent.map((r) => (
               <li key={r.id}>
-                <span className={cx('dot', `dot--${r.status}`)} />
+                <span className={cx('runmark', `runmark--${r.status}`)} />
                 <b>{KIND_LABEL[r.kind]}</b>
                 <span>{summary(r)}</span>
                 <span className="muted">{timeAgo(r.startedAt)}{who(r.startedBy) ? ` · ${who(r.startedBy)}` : ''}</span>

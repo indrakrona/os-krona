@@ -217,12 +217,6 @@ export function Modal({ title, sub, children, footer, onClose, wide }: { title: 
   );
 }
 
-/** Title with the Krona full stop. */
 export function PageTitle({ children }: { children: ReactNode }) {
-  return (
-    <h1 className="page-title">
-      {children}
-      <span className="dot">.</span>
-    </h1>
-  );
+  return <h1 className="page-title">{children}</h1>;
 }

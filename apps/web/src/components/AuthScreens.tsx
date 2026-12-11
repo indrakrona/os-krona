@@ -10,7 +10,7 @@ function Shell({ title, sub, children }: { title: string; sub: string; children:
       </aside>
       <main className="auth__main">
         <div className="auth__box">
-          <h1 className="page-title">{title}<span className="dot">.</span></h1>
+          <h1 className="page-title">{title}</h1>
           <p className="auth__sub">{sub}</p>
           {children}
         </div>
