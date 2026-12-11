@@ -1254,3 +1254,8 @@ button.acell:hover:not(:disabled) { border-color: var(--line-2); background: var
 .tray__x { width: 26px; height: 30px; display: grid; place-items: center; color: var(--muted); flex: none; }
 .tray__x:hover { color: var(--text); }
 .tray__x .ic { width: 13px; height: 13px; }
+
+/* ---------- New version ---------- */
+.updatebar { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 80; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; background: var(--ink); color: #fff; font-size: 13.5px; box-shadow: var(--float-shadow); border: 1px solid rgba(255, 255, 255, 0.12); }
+.updatebar .ic { width: 16px; height: 16px; color: var(--coral); }
+.updatebar .btn { background: #fff; color: var(--ink); border-color: #fff; }

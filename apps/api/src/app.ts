@@ -74,9 +74,13 @@ export async function createApp(opts: { databaseUrl?: string; logger?: boolean }
   });
   const webDir = process.env.WEB_DIR ?? join(__dirname, '..', '..', 'web', 'dist-server');
   if (existsSync(webDir)) {
+    // Built files have their content hash in the name, so they can be kept for a year.
+    // The page itself must always be fetched fresh, or a browser keeps running an old version.
+    app.use('/assets', express.static(join(webDir, 'assets'), { index: false, maxAge: '365d', immutable: true }));
     app.use(express.static(webDir, { index: false, maxAge: '1h' }));
     app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
       if (req.method !== 'GET' || req.path.startsWith('/api') || req.path.startsWith('/socket.io')) return next();
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(join(webDir, 'index.html'));
     });
   }

@@ -15,6 +15,7 @@ import { CompanyDashboard } from './components/CompanyDashboard';
 import { SettingsView } from './components/SettingsView';
 import { PreviewBar } from './components/AccessViews';
 import { Tray } from './components/Tray';
+import { UpdateBar } from './components/UpdateBar';
 import { useSyncPoller } from './lib/clickupSync';
 import { InboxView } from './components/InboxView';
 import { TaskPanel } from './components/TaskPanel';
@@ -146,6 +147,7 @@ export function App() {
   return (
     <div className={previewing ? 'app app--preview' : 'app'}>
       <PreviewBar />
+      <UpdateBar />
       <Sidebar />
       <main className="main">
         {route.kind === 'home' ? (SERVER && !previewing ? <PersonalDashboard /> : <MyTasksView />) : route.kind === 'mytasks' ? <MyTasksView /> : route.kind === 'company' ? <CompanyDashboard /> : route.kind === 'settings' ? <SettingsView /> : route.kind === 'inbox' ? <InboxView /> : route.kind === 'people' ? <PeopleView /> : route.kind === 'import' ? <ImportView /> : route.kind === 'drive' ? <DriveView /> : <LocationView route={route} />}

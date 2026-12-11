@@ -46,8 +46,8 @@ export class DashboardService {
     };
     const today = localNow(config().tz).date;
     const isDone = (t: TaskRow) => ['done', 'closed'].includes(statusOf(t)?.group ?? '');
-    /** Day it was closed: recorded history, or its last change for work closed before history was kept. */
-    const closedDay = (t: TaskRow) => (t.closedAt ?? t.statusChangedAt ?? t.updatedAt).slice(0, 10);
+    /** Day it was closed. Work finished before K-OS kept this has no date and is left out of the counts. */
+    const closedDay = (t: TaskRow) => (t.closedAt ?? '').slice(0, 10);
     const listById = new Map(lists.map((l) => [l.id, l]));
     return { spaces, folders, lists, tasks, members, statusOf, isDone, closedDay, today, listById };
   }
@@ -59,7 +59,7 @@ export class DashboardService {
     const { today, statusOf, isDone, closedDay } = d;
     const mine = d.tasks.filter((t) => t.assignees.includes(me.id));
     const open = mine.filter((t) => !isDone(t));
-    const closed = mine.filter(isDone);
+    const closed = mine.filter((t) => isDone(t) && t.closedAt);
     const weekEnd = addDays(today, 6);
     const onTime = (from: string, to: string) => {
       const set = closed.filter((t) => t.dueDate && closedDay(t) >= from && closedDay(t) <= to);
@@ -137,7 +137,7 @@ export class DashboardService {
     const ws = me.workspaceId;
     const weekEnd = addDays(today, 6);
     const open = tasks.filter((t) => !isDone(t));
-    const closed = tasks.filter(isDone);
+    const closed = tasks.filter((t) => isDone(t) && t.closedAt);
     const team = d.members.filter((m) => m.status === 'active' && m.role !== 'guest' && !m.mergedInto);
     const guests = new Set(d.members.filter((m) => m.role === 'guest').map((m) => m.id));
     const name = (id: string) => d.members.find((m) => m.id === id)?.name ?? 'Someone';
