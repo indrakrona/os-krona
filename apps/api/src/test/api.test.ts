@@ -881,3 +881,132 @@ test('personal settings: favourites, space order and tray follow the person', as
   assert.deepEqual((await owner.get('/api/bootstrap')).body.prefs.favorites, ['space:sp-1', 'list:l-2'], 'other lists untouched');
   assert.deepEqual((await member.get('/api/bootstrap')).body.prefs.favorites, [], 'each person has their own');
 });
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+test('Claude connector: OAuth sign-in with PKCE, then MCP tools act as that person', async () => {
+  const { createHash, randomBytes } = await import('crypto');
+  // Discovery: an unauthenticated MCP call points Claude at the sign-in metadata.
+  const un = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(un.status, 401);
+  assert.match(un.headers.get('www-authenticate') ?? '', /resource_metadata=".*\/\.well-known\/oauth-protected-resource"/);
+  const prm = (await (await fetch(base + '/.well-known/oauth-protected-resource')).json()) as any;
+  assert.match(prm.resource, /\/mcp$/);
+  const asm = (await (await fetch(base + '/.well-known/oauth-authorization-server')).json()) as any;
+  assert.deepEqual(asm.code_challenge_methods_supported, ['S256']);
+
+  // Dynamic client registration; http redirects are refused unless on this computer.
+  const redirect = 'https://claude.ai/api/mcp/auth_callback';
+  assert.equal((await fetch(base + '/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: ['http://evil.example/cb'] }) })).status, 400);
+  const reg = (await (await fetch(base + '/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude', redirect_uris: [redirect] }) })).json()) as any;
+  assert.ok(reg.client_id);
+
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: redirect, state: 'st8', code_challenge: challenge, code_challenge_method: 'S256' });
+  const page = await (await fetch(base + '/oauth/authorize?' + q)).text();
+  assert.match(page, /Claude<\/b> wants to use K-OS/);
+  assert.match(page, /type="password"/, 'not signed in: asks for email and password');
+  // A wrong return address is refused outright.
+  const badQ = new URLSearchParams(q);
+  badQ.set('redirect_uri', 'https://evil.example/cb');
+  assert.equal((await fetch(base + '/oauth/authorize?' + badQ)).status, 400);
+
+  const approve = (extra: Record<string, string>, cookie = '') =>
+    fetch(base + '/oauth/authorize', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', ...(cookie ? { cookie } : {}) }, body: new URLSearchParams({ ...Object.fromEntries(q), ...extra }).toString() });
+  const wrong = await approve({ decision: 'allow', email: 'sekar@krona.co.id', password: 'not the password' });
+  assert.equal(wrong.status, 200);
+  assert.match(await wrong.text(), /class="err"/);
+  const deny = await approve({ decision: 'deny' });
+  assert.match(deny.headers.get('location') ?? '', /error=access_denied&?|error=access_denied$/);
+  const ok = await approve({ decision: 'allow', email: 'sekar@krona.co.id', password: 'a brand new password' });
+  assert.equal(ok.status, 302);
+  const back = new URL(ok.headers.get('location')!);
+  assert.equal(back.searchParams.get('state'), 'st8');
+  const code = back.searchParams.get('code')!;
+
+  const tokenCall = (body: Record<string, string>) => fetch(base + '/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body).toString() });
+  assert.equal((await tokenCall({ grant_type: 'authorization_code', code, client_id: reg.client_id, redirect_uri: redirect, code_verifier: 'wrong-verifier-wrong-verifier-wrong-verifier' })).status, 400, 'PKCE must match');
+  // The failed attempt used the code up; get a fresh one.
+  // Already signed in to K-OS: the page just asks to allow.
+  const signedIn = await (await fetch(base + '/oauth/authorize?' + q, { headers: { cookie: member.cookie } })).text();
+  assert.match(signedIn, /Signed in as <b>Sekar Ayu<\/b>/);
+  const ok2 = await approve({ decision: 'allow' }, member.cookie);
+  assert.equal(ok2.status, 302);
+  const code2 = new URL(ok2.headers.get('location')!).searchParams.get('code')!;
+  const tok = (await (await tokenCall({ grant_type: 'authorization_code', code: code2, client_id: reg.client_id, redirect_uri: redirect, code_verifier: verifier })).json()) as any;
+  assert.ok(tok.access_token && tok.refresh_token);
+  assert.equal((await tokenCall({ grant_type: 'authorization_code', code: code2, client_id: reg.client_id, redirect_uri: redirect, code_verifier: verifier })).status, 400, 'codes work once');
+
+  let rpcId = 0;
+  const rpc = async (access: string, method: string, params: unknown = {}) => {
+    const r = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${access}` }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }) });
+    assert.equal(r.status, 200, await r.clone().text());
+    return (await r.json()) as { result: { tools?: { name: string }[]; content?: { text: string }[]; isError?: boolean } };
+  };
+  const call = async (access: string, name: string, args: Record<string, unknown> = {}) => {
+    const r = await rpc(access, 'tools/call', { name, arguments: args });
+    const text = r.result.content![0].text;
+    return { error: !!r.result.isError, text, data: r.result.isError ? null : JSON.parse(text) };
+  };
+  const init = await rpc(tok.access_token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  assert.ok(init.result);
+  const names = (await rpc(tok.access_token, 'tools/list')).result.tools!.map((t) => t.name);
+  assert.ok(names.includes('search_tasks') && names.includes('create_task'));
+  assert.ok(!names.includes('company_overview'), 'company numbers are for the owner only');
+
+  // Acts as Sekar, with Sekar's access.
+  assert.equal((await call(tok.access_token, 'whoami')).data.email, 'sekar@krona.co.id');
+  const mine = (await owner.get('/api/bootstrap')).body;
+  const visible = (await member.get('/api/bootstrap')).body;
+  const found = await call(tok.access_token, 'search_tasks', { state: 'any', limit: 200 });
+  assert.equal(found.data.total, visible.tasks.length);
+  void mine;
+  // A guest connecting sees only what was shared with them.
+  const gq = new URLSearchParams(q);
+  const gOk = await fetch(base + '/oauth/authorize', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: guest.cookie }, body: new URLSearchParams({ ...Object.fromEntries(gq), decision: 'allow' }).toString() });
+  const gCode = new URL(gOk.headers.get('location')!).searchParams.get('code')!;
+  const gTok = (await (await tokenCall({ grant_type: 'authorization_code', code: gCode, client_id: reg.client_id, redirect_uri: redirect, code_verifier: verifier })).json()) as any;
+  const gVisible = (await guest.get('/api/bootstrap')).body.tasks.length;
+  const gFound = await call(gTok.access_token, 'search_tasks', { state: 'any', limit: 200 });
+  assert.equal(gFound.data.total, gVisible);
+  assert.ok(gVisible < visible.tasks.length, 'the guest sees less than Sekar');
+  const t = visible.tasks.find((x: { parentId: string | null }) => !x.parentId);
+  const lists = (await member.get('/api/bootstrap')).body.lists;
+  const listOfT = lists.find((l: { id: string }) => l.id === t.listId);
+  const got = await call(tok.access_token, 'get_task', { task: `KR-${t.key}` });
+  assert.equal(got.data.name, t.name);
+  assert.match(got.data.url, new RegExp(`#task-${t.id}$`));
+  assert.ok((await call(tok.access_token, 'get_task', { task: 'KR-999999' })).error);
+
+  // Writes go through the same rules as the app.
+  const made = await call(tok.access_token, 'create_task', { name: 'Draft caption via Claude', list: listOfT.id, assignees: ['me'], dueDate: '2030-01-15', priority: 'high' });
+  assert.equal(made.error, false, made.text);
+  assert.deepEqual(made.data.created.assignees, ['Sekar Ayu']);
+  const ref = made.data.created.ref;
+  const upd = await call(tok.access_token, 'update_task', { task: ref, status: got.data.statusesAvailable.at(-1), dueDate: 'none' });
+  assert.equal(upd.error, false, upd.text);
+  assert.equal(upd.data.updated.due, null);
+  assert.ok((await call(tok.access_token, 'update_task', { task: ref, status: 'no such status' })).error);
+  assert.equal((await call(tok.access_token, 'add_comment', { task: ref, text: 'Posted from Claude' })).error, false);
+  assert.equal((await call(tok.access_token, 'log_time', { task: ref, minutes: 30 })).error, false);
+  const after = (await member.get('/api/bootstrap')).body.tasks.find((x: { key: number }) => `KR-${x.key}` === ref);
+  assert.equal(after.comments.at(-1).body, 'Posted from Claude');
+  assert.equal(after.timeSpent, 30);
+  assert.ok((await call(tok.access_token, 'my_work')).data.today);
+
+  // Refresh gives a new pair; the old refresh token stops working.
+  const fresh = (await (await tokenCall({ grant_type: 'refresh_token', refresh_token: tok.refresh_token })).json()) as any;
+  assert.ok(fresh.access_token);
+  assert.equal((await tokenCall({ grant_type: 'refresh_token', refresh_token: tok.refresh_token })).status, 400);
+
+  // The person sees the connection in K-OS and can disconnect it.
+  const conns = (await member.get('/api/connections')).body;
+  assert.equal(conns.length, 1);
+  assert.equal(conns[0].name, 'Claude');
+  assert.equal((await member.del(`/api/connections/${conns[0].clientId}`)).status, 200);
+  const dead = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${fresh.access_token}` }, body: '{}' });
+  assert.equal(dead.status, 401);
+
+  // A removed person's token stops working at once.
+  // (Covered by memberForAccess requiring an active member.)
+});

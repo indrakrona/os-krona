@@ -20,20 +20,22 @@ import { WorkspaceService } from './core/workspace.service';
 import { PeopleService } from './core/people.service';
 import { DigestService } from './core/digest.service';
 import { ImportService } from './importer/import.service';
-import { AttachmentsController, AuthController, DashboardController, DriveController, TimeController, AccessController, ImportController, StructureController, TasksController, WorkspaceController } from './controllers';
+import { AttachmentsController, AuthController, DashboardController, DriveController, TimeController, AccessController, ImportController, StructureController, TasksController, WorkspaceController, ConnectionsController } from './controllers';
 import { AttachmentsService } from './core/attachments.service';
 import { TimeService } from './core/time.service';
 import { AccessAdminService } from './core/access-admin.service';
 import { RepeatService } from './core/repeat.service';
 import { DashboardService } from './core/dashboard.service';
 import { DriveService } from './drive/drive.service';
+import { OAuthService } from './mcp/oauth';
+import { mountMcp } from './mcp/routes';
 
 @Module({})
 class AppModule {
   static with(db: DB): DynamicModule {
     return {
       module: AppModule,
-      controllers: [AuthController, WorkspaceController, StructureController, TasksController, ImportController, AttachmentsController, DriveController, TimeController, DashboardController, AccessController],
+      controllers: [AuthController, WorkspaceController, StructureController, TasksController, ImportController, AttachmentsController, DriveController, TimeController, DashboardController, AccessController, ConnectionsController],
       providers: [
         { provide: DB_TOKEN, useFactory: () => db },
         { provide: APP_GUARD, useClass: AuthGuard },
@@ -55,6 +57,7 @@ class AppModule {
         AccessAdminService,
         RepeatService,
         DashboardService,
+        OAuthService,
       ],
     };
   }
@@ -72,6 +75,8 @@ export async function createApp(opts: { databaseUrl?: string; logger?: boolean }
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     next();
   });
+  // Claude connector: OAuth + MCP. Before the static files, whose fallback would answer every GET.
+  mountMcp(app, app.getHttpAdapter().getInstance());
   const webDir = process.env.WEB_DIR ?? join(__dirname, '..', '..', 'web', 'dist-server');
   if (existsSync(webDir)) {
     // Built files have their content hash in the name, so they can be kept for a year.

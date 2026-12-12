@@ -21,6 +21,7 @@ import { DashboardService } from './core/dashboard.service';
 import { config } from './core/base';
 import { uid } from './domain/logic';
 import type { LocType } from './core/access.service';
+import { OAuthService } from './mcp/oauth';
 
 type B = Record<string, unknown>;
 
@@ -450,5 +451,21 @@ export class AccessController {
     if (!target) throw new NotFoundException('Person not found');
     const b = await this.data.bootstrap(target);
     return { ...b, notices: [], timer: null };
+  }
+}
+
+/** Apps connected to K-OS through the Claude connector (OAuth), for the signed-in person. */
+@Controller('api/connections')
+export class ConnectionsController {
+  constructor(private oauth: OAuthService) {}
+
+  @Get()
+  list(@Me() me: MemberRow) {
+    return this.oauth.listFor(me);
+  }
+
+  @Delete(':clientId')
+  remove(@Me() me: MemberRow, @Param('clientId') clientId: string) {
+    return this.oauth.disconnect(me, str(clientId, 80));
   }
 }

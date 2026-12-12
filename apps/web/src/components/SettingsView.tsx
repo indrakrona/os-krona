@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore, useMe } from '../store';
-import { patch } from '../lib/api';
+import { del, get, patch, SERVER } from '../lib/api';
 import { TopShell } from './LocationView';
 import { Avatar } from './ui';
 
@@ -121,8 +121,85 @@ export function SettingsView() {
               </label>
             </div>
           </section>
+          {SERVER && <ConnectClaude />}
         </div>
       </div>
     </>
+  );
+}
+
+interface Connection {
+  clientId: string;
+  name: string;
+  since: string;
+  lastUsedAt: string | null;
+}
+
+const when = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** Add K-OS to Claude as a connector, and see or remove the connections made with this account. */
+function ConnectClaude() {
+  const toast = useStore((s) => s.toast);
+  const url = `${location.origin}/mcp`;
+  const [list, setList] = useState<Connection[] | null>(null);
+  const [copied, setCopied] = useState(false);
+  const load = () => get<Connection[]>('/api/connections').then(setList).catch(() => setList([]));
+  useEffect(() => {
+    void load();
+  }, []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast('Copy the address by hand');
+    }
+  };
+  const remove = async (c: Connection) => {
+    try {
+      await del(`/api/connections/${encodeURIComponent(c.clientId)}`);
+      toast(`${c.name} disconnected`);
+      void load();
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
+  return (
+    <section className="set-sec">
+      <div className="set-sec__intro">
+        <h2>Connect Claude</h2>
+        <p>Let Claude find, create and update your K-OS tasks in chat. It works as you, so it sees only what you can open.</p>
+      </div>
+      <div className="set-sec__body">
+        <div className="mcp-url">
+          <code>{url}</code>
+          <button className="btn btn--ghost" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy address'}</button>
+        </div>
+        <ol className="mcp-steps">
+          <li>In Claude, open Settings, then Connectors, and choose Add custom connector.</li>
+          <li>Name it K-OS and paste the address above. Leave the advanced settings empty.</li>
+          <li>Choose Connect, sign in to K-OS and allow it.</li>
+        </ol>
+        <div className="mcp-conns">
+          <b>Connected</b>
+          {list === null ? (
+            <span className="muted">Loading…</span>
+          ) : list.length === 0 ? (
+            <span className="muted">Nothing is connected with your account yet.</span>
+          ) : (
+            list.map((c) => (
+              <div className="mcp-conn" key={c.clientId}>
+                <span>
+                  <b>{c.name}</b>
+                  <small>Connected {when(c.since)}{c.lastUsedAt ? ` · last used ${when(c.lastUsedAt)}` : ''}</small>
+                </span>
+                <button className="btn btn--ghost" onClick={() => void remove(c)}>Disconnect</button>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </section>
   );
 }

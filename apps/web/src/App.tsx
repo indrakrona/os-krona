@@ -114,6 +114,16 @@ export function App() {
   // Hash routing: read on load and on hashchange, write when the route changes.
   useEffect(() => {
     const apply = () => {
+      // #task-<id>: open that task (links from Claude, emails and chat), on its list.
+      const m = location.hash.match(/^#task-([\w-]+)$/);
+      if (m) {
+        const t = useStore.getState().tasks.find((x) => x.id === m[1]);
+        if (t) {
+          useStore.setState({ route: { kind: 'list', id: t.listId } });
+          useStore.getState().openTask(t.id);
+        }
+        return;
+      }
       const r = hashToRoute(location.hash);
       if (r && exists(r)) useStore.setState({ route: r });
     };

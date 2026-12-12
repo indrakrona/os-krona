@@ -368,3 +368,39 @@ export const googleApps = pgTable('google_apps', {
   updatedBy: text('updated_by').notNull(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
+
+/** Apps (Claude) that registered themselves to sign people in to K-OS (OAuth dynamic client registration). */
+export const oauthClients = pgTable('oauth_clients', {
+  clientId: text('client_id').primaryKey(),
+  name: text('name').notNull().default(''),
+  redirectUris: jsonb('redirect_uris').notNull().$type<string[]>().default([]),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+/** One-time codes handed back after a person approves an app (valid a few minutes). */
+export const oauthCodes = pgTable('oauth_codes', {
+  codeHash: text('code_hash').primaryKey(),
+  clientId: text('client_id').notNull(),
+  memberId: text('member_id').notNull(),
+  redirectUri: text('redirect_uri').notNull(),
+  codeChallenge: text('code_challenge').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+});
+
+/** Access granted to an app, acting as one person. Tokens are stored hashed. */
+export const oauthTokens = pgTable(
+  'oauth_tokens',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id').notNull(),
+    memberId: text('member_id').notNull(),
+    workspaceId: text('workspace_id').notNull(),
+    accessHash: text('access_hash').notNull(),
+    refreshHash: text('refresh_hash').notNull(),
+    accessExpiresAt: ts('access_expires_at').notNull(),
+    refreshExpiresAt: ts('refresh_expires_at').notNull(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    lastUsedAt: ts('last_used_at'),
+  },
+  (t) => ({ byAccess: index('oauth_tokens_access').on(t.accessHash), byRefresh: index('oauth_tokens_refresh').on(t.refreshHash), byMember: index('oauth_tokens_member').on(t.memberId) }),
+);
