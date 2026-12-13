@@ -123,7 +123,7 @@ export class ImportService implements OnModuleInit, OnModuleDestroy {
       throw bad('The saved ClickUp token cannot be read. Connect ClickUp again below.');
     }
     const since = !full && cfg.lastSyncedAt ? Date.parse(cfg.lastSyncedAt) - OVERLAP_MS : undefined;
-    return this.runJob(ws, cfg.savedBy, token, { teamId: cfg.teamId, spaceIds: cfg.spaceIds, includeClosed: cfg.includeClosed, includeComments: cfg.includeComments, updatedSince: since }, since ? 'sync' : 'full', startedBy);
+    return this.runJob(ws, cfg.savedBy, token, { teamId: cfg.teamId, spaceIds: cfg.spaceIds, allSpaces: cfg.allSpaces, includeClosed: cfg.includeClosed, includeComments: cfg.includeComments, updatedSince: since }, since ? 'sync' : 'full', startedBy);
   }
 
   private async runJob(ws: string, actorId: string, token: string, opts: ImportOptions, kind: Kind, startedBy: string) {
@@ -185,7 +185,7 @@ export class ImportService implements OnModuleInit, OnModuleDestroy {
     const job = (async () => {
       try {
         this.log.log(`Audit ${id} started`);
-        const report = await imp.audit(cfg.teamId, cfg.spaceIds);
+        const report = await imp.audit(cfg.teamId, cfg.allSpaces ? null : cfg.spaceIds);
         clearInterval(beat);
         await this.db.update(schema.importJobs).set({ status: 'done', report, counts: { ...imp.counts }, log: lines.slice(-100), progress: { ...imp.progress, step: 'Finished' }, finishedAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
         this.log.log(`Audit ${id} finished after ${imp.counts.requests} ClickUp requests`);
@@ -235,7 +235,7 @@ export class ImportService implements OnModuleInit, OnModuleDestroy {
     return {
       canSave: hasSecretKey(),
       connection: cfg
-        ? { teamName: cfg.teamName, spaceNames: cfg.spaceNames, spaceCount: cfg.spaceIds.length, includeClosed: cfg.includeClosed, includeComments: cfg.includeComments, auto: cfg.auto, lastSyncedAt: cfg.lastSyncedAt, savedBy: cfg.savedBy }
+        ? { teamName: cfg.teamName, allSpaces: cfg.allSpaces, spaceNames: cfg.spaceNames, spaceCount: cfg.spaceIds.length, includeClosed: cfg.includeClosed, includeComments: cfg.includeComments, auto: cfg.auto, lastSyncedAt: cfg.lastSyncedAt, savedBy: cfg.savedBy }
         : null,
       latest: latest ? { ...brief(latest), progress: latest.progress, heartbeatAt: latest.heartbeatAt, log: latest.log.slice(-80) } : null,
       recent: rest.map(brief),

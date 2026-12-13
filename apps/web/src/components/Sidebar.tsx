@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react';
-import { ArrowDown, ArrowUp, ChevronRight, ChevronsUpDown, Folder as FolderIcon, Home, Inbox, Layers, Lock, MoreHorizontal, Plus, Search, Star, RotateCcw, Users, Download, LogOut, WifiOff, HardDrive, ListChecks, BarChart3, UserRound } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, ChevronRight, ChevronsUpDown, Folder as FolderIcon, Home, Inbox, Layers, Lock, MoreHorizontal, Plus, Search, Star, RotateCcw, Users, Download, LogOut, WifiOff, HardDrive, ListChecks, BarChart3, UserRound } from 'lucide-react';
 import { useStore, useMe, isAdmin, levelOf, can } from '../store';
 import { SERVER, post } from '../lib/api';
 import { useDialog } from './Dialogs';
@@ -54,7 +54,25 @@ export function Sidebar() {
     .filter(Boolean) as { key: string; kind: 'space' | 'folder' | 'list'; id: string; name: string; sub: string; color: string }[];
 
   // Spaces in my own order (spaces I have not placed yet follow, in the workspace order).
-  const ordered: Space[] = [...s.spaces].sort((a, b) => {
+  // Archived spaces, folders and lists (from ClickUp) stay hidden unless asked for.
+  const [showArchived, setShowArchived] = useState(() => {
+    try {
+      return localStorage.getItem('kos-show-archived') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleArchived = () =>
+    setShowArchived((v) => {
+      try {
+        localStorage.setItem('kos-show-archived', v ? '0' : '1');
+      } catch {
+        /* storage unavailable */
+      }
+      return !v;
+    });
+  const hasArchived = s.spaces.some((x) => x.archived) || s.folders.some((x) => x.archived) || s.lists.some((x) => x.archived);
+  const ordered: Space[] = [...s.spaces].filter((x) => showArchived || !x.archived).sort((a, b) => {
     const ia = s.spaceOrder.indexOf(a.id);
     const ib = s.spaceOrder.indexOf(b.id);
     if (ia >= 0 && ib >= 0) return ia - ib;
@@ -77,7 +95,7 @@ export function Sidebar() {
       <div key={l.id} className={cx('tree-row', same(s.route, r) && 'is-on')} style={{ paddingLeft: 20 + depth * 16 }}>
         <span className="tree-row__caret" />
         <button className="tree-row__main" onClick={() => go(r)}>
-          <span className="tree-row__name">{l.name}</span>
+          <span className="tree-row__name">{l.name}{l.archived && <span className="arch-tag">archived</span>}</span>
           {l.isPrivate && <Lock className="ic" style={{ width: 12, color: 'var(--side-muted)' }} />}
           <span className="tree-row__n">{count([l.id]) || ''}</span>
         </button>
@@ -151,6 +169,11 @@ export function Sidebar() {
 
           <div className="side__label">
             Spaces
+            {hasArchived && (
+              <button className={showArchived ? 'is-on' : ''} onClick={toggleArchived} aria-pressed={showArchived} aria-label={showArchived ? 'Hide archived' : 'Show archived'} title={showArchived ? 'Hide archived' : 'Show archived'}>
+                <Archive className="ic" />
+              </button>
+            )}
             {admin && (
               <button onClick={() => open({ type: 'space' })} aria-label="Create a space" title="Create a space">
                 <Plus className="ic" />
@@ -160,8 +183,8 @@ export function Sidebar() {
           {ordered.map((sp) => {
             const expanded = !!s.expanded[sp.id];
             const r: Route = { kind: 'space', id: sp.id };
-            const folders = s.folders.filter((f) => f.spaceId === sp.id).sort((a, b) => a.position - b.position);
-            const lists = s.lists.filter((l) => l.spaceId === sp.id && !l.folderId).sort((a, b) => a.position - b.position);
+            const folders = s.folders.filter((f) => f.spaceId === sp.id && (showArchived || !f.archived)).sort((a, b) => a.position - b.position);
+            const lists = s.lists.filter((l) => l.spaceId === sp.id && !l.folderId && (showArchived || !l.archived)).sort((a, b) => a.position - b.position);
             return (
               <div
                 key={sp.id}
@@ -196,7 +219,7 @@ export function Sidebar() {
                   </button>
                   <button className="tree-row__main" onClick={() => { go(r); s.toggleExpanded(sp.id, true); }}>
                     <span className="sq" style={{ background: sp.color, outline: sp.color === '#16171D' ? '1px solid rgba(255,255,255,.25)' : undefined }}>{sp.name[0]}</span>
-                    <span className="tree-row__name">{sp.name}</span>
+                    <span className="tree-row__name">{sp.name}{sp.archived && <span className="arch-tag">archived</span>}</span>
                     {sp.isPrivate && <Lock className="ic" style={{ width: 12, color: 'var(--side-muted)' }} />}
                   </button>
                   <span className="tree-row__act">
@@ -209,7 +232,7 @@ export function Sidebar() {
                     {folders.map((f) => {
                       const fo = !!s.expanded[f.id];
                       const fr: Route = { kind: 'folder', id: f.id };
-                      const fl = s.lists.filter((l) => l.folderId === f.id).sort((a, b) => a.position - b.position);
+                      const fl = s.lists.filter((l) => l.folderId === f.id && (showArchived || !l.archived)).sort((a, b) => a.position - b.position);
                       return (
                         <div key={f.id}>
                           <div className={cx('tree-row', same(s.route, fr) && 'is-on')} style={{ paddingLeft: 30 }}>
@@ -218,7 +241,7 @@ export function Sidebar() {
                             </button>
                             <button className="tree-row__main" onClick={() => { go(fr); s.toggleExpanded(f.id, true); }}>
                               <FolderIcon className="ic" style={{ width: 15, color: 'var(--side-muted)' }} />
-                              <span className="tree-row__name">{f.name}</span>
+                              <span className="tree-row__name">{f.name}{f.archived && <span className="arch-tag">archived</span>}</span>
                               {f.isPrivate && <Lock className="ic" style={{ width: 12, color: 'var(--side-muted)' }} />}
                             </button>
                             <span className="tree-row__act">

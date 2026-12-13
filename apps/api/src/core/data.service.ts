@@ -19,9 +19,9 @@ void _d;
 const chunks = <T,>(a: T[], n = 5000) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 
 export const toMember = (m: MemberRow) => ({ id: m.id, name: m.name, initials: m.initials, color: m.color, role: m.role, email: m.email, status: m.status, title: m.title, invitedAt: m.invitedAt, lastActiveAt: m.lastActiveAt });
-export const toSpace = (s: SpaceRow) => ({ id: s.id, name: s.name, color: s.color, statuses: s.statuses, isPrivate: s.isPrivate, position: s.position });
-export const toFolder = (f: FolderRow) => ({ id: f.id, spaceId: f.spaceId, name: f.name, statuses: f.statuses ?? undefined, isPrivate: f.isPrivate, position: f.position });
-export const toList = (l: ListRow) => ({ id: l.id, spaceId: l.spaceId, folderId: l.folderId, name: l.name, statuses: l.statuses ?? undefined, fields: l.fields, isPrivate: l.isPrivate, position: l.position });
+export const toSpace = (s: SpaceRow) => ({ id: s.id, name: s.name, color: s.color, statuses: s.statuses, isPrivate: s.isPrivate, position: s.position, ...(s.archived ? { archived: true } : {}) });
+export const toFolder = (f: FolderRow) => ({ id: f.id, spaceId: f.spaceId, name: f.name, statuses: f.statuses ?? undefined, isPrivate: f.isPrivate, position: f.position, ...(f.archived ? { archived: true } : {}) });
+export const toList = (l: ListRow) => ({ id: l.id, spaceId: l.spaceId, folderId: l.folderId, name: l.name, statuses: l.statuses ?? undefined, fields: l.fields, isPrivate: l.isPrivate, position: l.position, ...(l.archived ? { archived: true } : {}) });
 
 @Injectable()
 export class DataService {
@@ -92,6 +92,7 @@ export class DataService {
       position: r.position,
       createdAt: r.createdAt,
       createdBy: r.createdBy,
+      ...(r.archived ? { archived: true } : {}),
       ...(light ? { partial: true, commentCount: commentCount.get(r.id) ?? 0 } : {}),
     }));
   }
@@ -197,7 +198,9 @@ export class DataService {
   private recent<R extends LightRow>(ctx: Ctx, rows: R[]) {
     const cutoff = new Date(Date.now() - RECENT_DAYS * 864e5).toISOString();
     const done = this.doneTest(ctx);
-    return rows.filter((r) => !done(r) || (r.closedAt ?? r.statusChangedAt ?? r.updatedAt) >= cutoff);
+    // Finished work is dated by when it closed; failing that, its last status change, due date or creation (never by
+    // when it was imported). Archived tasks wait until asked for, like old finished ones.
+    return rows.filter((r) => !r.archived && (!done(r) || (r.closedAt ?? r.statusChangedAt ?? r.dueDate ?? r.createdAt) >= cutoff));
   }
 
   private doneTest(ctx: Ctx) {

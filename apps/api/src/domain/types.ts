@@ -39,6 +39,8 @@ export interface Space {
   color: string;
   statuses: Status[];
   isPrivate?: boolean;
+  /** Archived in ClickUp: hidden unless asked for. */
+  archived?: boolean;
   position: number;
 }
 
@@ -48,6 +50,8 @@ export interface Folder {
   name: string;
   statuses?: Status[];
   isPrivate?: boolean;
+  /** Archived in ClickUp: hidden unless asked for. */
+  archived?: boolean;
   position: number;
 }
 
@@ -74,6 +78,8 @@ export interface List {
   statuses?: Status[];
   fields: FieldDef[];
   isPrivate?: boolean;
+  /** Archived in ClickUp: hidden unless asked for. */
+  archived?: boolean;
   position: number;
 }
 
@@ -128,6 +134,8 @@ export interface Task {
   partial?: boolean;
   /** Number of comments, sent with light tasks (whose comment list is empty). */
   commentCount?: number;
+  /** Archived in ClickUp: hidden from views unless closed tasks are shown. */
+  archived?: boolean;
   position: number;
   createdAt: string;
   createdBy: string;

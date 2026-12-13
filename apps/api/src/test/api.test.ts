@@ -283,7 +283,7 @@ test('ClickUp import brings spaces, statuses, fields, tasks, subtasks and commen
   };
   const job = await run();
   assert.equal(job.status, 'done', job.error ?? '');
-  assert.equal(job.counts.tasks, 3);
+  assert.equal(job.counts.tasks, 4, 'including the task archived in ClickUp');
   assert.equal(job.counts.comments, 1);
   assert.equal(job.counts.members, 1, 'one new person; Sekar is matched by email');
 
@@ -306,7 +306,7 @@ test('ClickUp import brings spaces, statuses, fields, tasks, subtasks and commen
   assert.equal(parent.fields[list.fields[0].id], list.fields[0].options[1].id, 'dropdown value maps to the right option');
   assert.equal(parent.checklist.length, 2);
   assert.equal(parent.partial, true, 'start-up tasks are light');
-  assert.equal(parent.commentCount, 1);
+  assert.equal(parent.commentCount, 2, 'the comment and its reply');
   assert.equal((await owner.get(`/api/tasks/${parent.id}`)).body.comments[0].body, 'Client wants a faster cut');
   assert.equal(b.members.find((m: { email: string }) => m.email === 'dimas@krona.co.id').status, 'invited');
 
@@ -961,7 +961,7 @@ test('Claude connector: OAuth sign-in with PKCE, then MCP tools act as that pers
   const mine = (await owner.get('/api/bootstrap')).body;
   const visible = (await member.get('/api/bootstrap')).body;
   const found = await call(tok.access_token, 'search_tasks', { state: 'any', limit: 200 });
-  assert.equal(found.data.total, visible.tasks.length);
+  assert.ok(found.data.total >= visible.tasks.length, 'Claude searches everything, archived included');
   void mine;
   // A guest connecting sees only what was shared with them.
   const gq = new URLSearchParams(q);
@@ -1138,14 +1138,10 @@ test('ClickUp audit compares without changing anything; syncs keep clean-up clos
   const job = (await owner.get(`/api/import/clickup/jobs/${a.body.id}`)).body;
   assert.equal(job.status, 'done', job.error);
   const r = job.report;
-  assert.equal(r.clickup.tasks, 5);
+  assert.equal(r.clickup.tasks, 4, 'read list by list, archived included');
   assert.equal(r.clickup.archivedTasks, 1);
-  assert.equal(r.clickup.filesOnTasks, 1);
-  assert.equal(r.clickup.fileMB, 2);
   assert.equal(r.clickup.timeHours, 2);
-  assert.equal(r.missing.byReason['not imported'], 1, 'T8 was added in ClickUp and is not in K-OS');
-  assert.equal(r.missing.byReason['archived task'], 1);
-  assert.ok(r.spacesNotSynced.some((s: { name: string }) => s.name === 'ARCHIVES / PAST CLIENTS'));
+  assert.equal(r.missing.total, 0, 'the import brought everything, archived task included');
   assert.ok(r.drift.status >= 1, 'the clean-up shows as a status difference');
   assert.equal((await owner.get('/api/bootstrap')).body.members.length, people, 'the audit adds nobody');
   await owner.post(`/api/cleanup/${cl.id}/undo`);
@@ -1194,4 +1190,42 @@ test('clean-up rules: overdue for years, empty tasks, and note-only tasks for re
   // Workspace-wide is for the owner only.
   assert.equal((await member.post('/api/cleanup/preview', { kind: 'workspace', rule: 'empty', before: '2026-09-14' })).status, 400);
   assert.equal((await owner.post('/api/cleanup/preview', { kind: 'workspace', rule: 'empty', before: '2026-09-14' })).status, 200);
+});
+
+test('full mirror: every space, archived items hidden by default, replies, time, and tasks deleted in ClickUp', async () => {
+  const imp = app.get(ImportService);
+  imp.fetchImpl = fakeClickUp();
+  imp.delayMs = 0;
+  // A task K-OS has from ClickUp that ClickUp no longer has.
+  const { schema } = await import('../db');
+  const { eq } = await import('drizzle-orm');
+  const db = (imp as unknown as { db: any }).db;
+  const before = (await owner.get('/api/bootstrap')).body;
+  const opsList = before.lists.find((l: { name: string }) => l.name === 'Ops (CU)');
+  const ghost = (await owner.post('/api/tasks', { listId: opsList.id, name: 'Deleted in ClickUp' })).body;
+  await db.update(schema.tasks).set({ externalId: 'cu:GONE1' }).where(eq(schema.tasks.id, ghost.id));
+
+  const j = await owner.post('/api/import/clickup/sync', { full: true });
+  await imp.running.get(j.body.id);
+  const job = (await owner.get(`/api/import/clickup/jobs/${j.body.id}`)).body;
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(job.counts.removed, 1);
+  assert.equal((await owner.get(`/api/tasks/${ghost.id}`)).status, 404, 'moved to deleted items');
+  assert.match((await db.select().from(schema.activity).where(eq(schema.activity.taskId, ghost.id))).at(-1).text, /deleted in ClickUp/);
+
+  const b = (await owner.get('/api/bootstrap')).body;
+  assert.ok(b.spaces.some((s: { name: string; archived?: boolean }) => s.name === 'Old projects (archived)' && s.archived), 'archived space mirrored, flagged');
+  assert.ok(b.spaces.some((s: { name: string }) => s.name === 'ARCHIVES / PAST CLIENTS'), 'every space is synced, not only the chosen ones');
+  const arch = (await owner.get('/api/tasks/search?q=Archived%20in%20ClickUp')).body[0];
+  assert.equal(arch.archived, true);
+  assert.ok(!b.tasks.some((t: { id: string }) => t.id === arch.id), 'archived tasks are not in the start-up load');
+  const reel = b.tasks.find((t: { name: string }) => t.name === 'Hanwa launch reel');
+  const full = (await owner.get(`/api/tasks/${reel.id}`)).body;
+  assert.ok(full.comments.some((c: { body: string }) => c.body === '↪ Reply: Agreed, shorter cut'), 'thread replies come over');
+  assert.ok(full.timeSpent >= 90, 'time tracked in ClickUp comes over');
+  // Running it again adds nothing twice.
+  await imp.running.get((await owner.post('/api/import/clickup/sync', { full: true })).body.id);
+  const again = (await owner.get(`/api/tasks/${reel.id}`)).body;
+  assert.equal(again.comments.length, full.comments.length);
+  assert.equal(again.timeSpent, full.timeSpent);
 });

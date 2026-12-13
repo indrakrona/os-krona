@@ -58,7 +58,7 @@ export function fakeClickUp(): Fetch {
       last_page: true,
       tasks: [{ id: 'T3', name: 'Renew licences', parent: null, status: { status: 'complete', type: 'closed' }, assignees: [{ id: 12, email: 'dimas@krona.co.id' }], custom_fields: [], dependencies: [{ task_id: 'T3', depends_on: 'T1', type: 0 }, { task_id: 'T3', depends_on: 'NOT-IMPORTED', type: 0 }] }],
     },
-    '/task/T1/comment': { comments: [{ id: 'c1', comment_text: 'Client wants a faster cut', user: { id: 12, email: 'dimas@krona.co.id' }, date: String(Date.UTC(2026, 10, 2)) }] },
+    '/task/T1/comment': { comments: [{ id: 'c1', reply_count: 1, comment_text: 'Client wants a faster cut', user: { id: 12, email: 'dimas@krona.co.id' }, date: String(Date.UTC(2026, 10, 2)) }] },
     '/task/T2/comment': { comments: [] },
     '/task/T3/comment': { comments: [] },
   };
@@ -83,9 +83,14 @@ export function fakeClickUp(): Fetch {
             : [];
       return { ok: true, status: 200, headers, json: async () => ({ tasks, last_page: true }) };
     }
-    if (/^\/team\/900\/time_entries/.test(path)) return { ok: true, status: 200, headers, json: async () => ({ data: path.includes(`start_date=${Date.UTC(2026, 0, 1)}`) ? [{ duration: '5400000' }] : [] }) };
+    if (/^\/team\/900\/time_entries/.test(path)) return { ok: true, status: 200, headers, json: async () => ({ data: (() => { const q = new URLSearchParams(path.split('?')[1]); const at = Date.UTC(2026, 2, 3, 2); return Number(q.get('start_date')) <= at && at <= Number(q.get('end_date')); })() ? [{ id: 'TE1', task: { id: 'T1' }, user: { id: 12, email: 'dimas@krona.co.id' }, start: String(Date.UTC(2026, 2, 3, 2)), end: String(Date.UTC(2026, 2, 3, 3, 30)), duration: '5400000', description: 'Edit' }] : [] }) };
     if (/^\/team\/900\/space\?archived=true$/.test(path)) return { ok: true, status: 200, headers, json: async () => ({ spaces: [{ id: 's9', name: 'Old projects (archived)' }] }) };
     if (/\/(folder|list)\?archived=(true|false)$/.test(path) && !(path in routes)) return { ok: true, status: 200, headers, json: async () => ({ folders: [], lists: [] }) };
+    // Archived tasks in a list: one archived task in Ops, none elsewhere.
+    const archTasks = path.match(/^\/list\/(\w+)\/task\?archived=true/);
+    if (archTasks) return { ok: true, status: 200, headers, json: async () => ({ last_page: true, tasks: archTasks[1] === 'L2' && path.includes('page=0') ? [{ id: 'T9', name: 'Archived in ClickUp', parent: null, status: { status: 'to do', type: 'open' }, assignees: [], custom_fields: [] }] : [] }) };
+    if (/^\/comment\/\w+\/reply$/.test(path)) return { ok: true, status: 200, headers, json: async () => ({ comments: [{ id: 'R1', comment_text: 'Agreed, shorter cut', user: { id: 12, email: 'dimas@krona.co.id' }, date: String(Date.UTC(2026, 10, 3)) }] }) };
+    if (/^\/task\/\w+\/comment$/.test(path) && !(path in routes)) return { ok: true, status: 200, headers, json: async () => ({ comments: [] }) };
     if (!(path in routes)) return { ok: false, status: 404, headers, json: async () => ({ err: path }) };
     return { ok: true, status: 200, headers, json: async () => JSON.parse(JSON.stringify(routes[path])) };
   };

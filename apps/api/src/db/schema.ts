@@ -68,6 +68,8 @@ export const spaces = pgTable('spaces', {
   isPrivate: boolean('is_private').notNull().default(false),
   position: doublePrecision('position').notNull().default(0),
   externalId: text('external_id'),
+  /** Archived in ClickUp: kept, hidden unless asked for. */
+  archived: boolean('archived').notNull().default(false),
 });
 
 export const folders = pgTable('folders', {
@@ -79,6 +81,7 @@ export const folders = pgTable('folders', {
   isPrivate: boolean('is_private').notNull().default(false),
   position: doublePrecision('position').notNull().default(0),
   externalId: text('external_id'),
+  archived: boolean('archived').notNull().default(false),
 });
 
 export const lists = pgTable(
@@ -94,6 +97,7 @@ export const lists = pgTable(
     isPrivate: boolean('is_private').notNull().default(false),
     position: doublePrecision('position').notNull().default(0),
     externalId: text('external_id'),
+    archived: boolean('archived').notNull().default(false),
   },
   (t) => ({ space: index('lists_space').on(t.spaceId) }),
 );
@@ -207,6 +211,10 @@ export const tasks = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow(),
     deletedAt: ts('deleted_at'),
     externalId: text('external_id'),
+    /** Archived in ClickUp: kept, hidden from views and the start-up load. */
+    archived: boolean('archived').notNull().default(false),
+    /** ClickUp's own last-updated stamp, so a full sync re-reads comments only for tasks that changed. */
+    externalUpdatedAt: text('external_updated_at'),
     /** Last time anything about the task changed (its row, comments, files, time). Clients fetch changes since then. */
     changedAt: ts('changed_at').notNull().defaultNow(),
   },
@@ -286,6 +294,8 @@ export const clickupSync = pgTable('clickup_sync', {
   spaceNames: jsonb('space_names').notNull().$type<string[]>().default([]),
   includeClosed: boolean('include_closed').notNull().default(true),
   includeComments: boolean('include_comments').notNull().default(true),
+  /** Mirror every ClickUp space, including ones added later (instead of only spaceIds). */
+  allSpaces: boolean('all_spaces').notNull().default(true),
   auto: text('auto').notNull().default('off').$type<'off' | 'hourly' | '3h' | 'daily'>(),
   savedBy: text('saved_by').notNull(),
   /** When the last successful sync started: the next sync asks ClickUp for changes after this. */
@@ -305,6 +315,7 @@ export const timeEntries = pgTable(
     endedAt: ts('ended_at'),
     minutes: integer('minutes').notNull().default(0),
     note: text('note').notNull().default(''),
+    externalId: text('external_id'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => ({ task: index('time_entries_task').on(t.taskId), member: index('time_entries_member').on(t.memberId, t.startedAt) }),

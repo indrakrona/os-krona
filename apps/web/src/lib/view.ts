@@ -49,6 +49,8 @@ export function isOverdue(s: Store, t: Task) {
 export function matchesFilters(s: Store, t: Task, f: Filters, showClosed: boolean): boolean {
   const st = statusOf(s, t);
   if (!showClosed && st.group === 'closed') return false;
+  // Archived in ClickUp: shown only with closed tasks.
+  if (!showClosed && t.archived) return false;
   if (f.statusGroups.length && !f.statusGroups.includes(st.group)) return false;
   if (f.assignees.length) {
     const wantUnassigned = f.assignees.includes('__none');
