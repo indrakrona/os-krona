@@ -174,19 +174,25 @@ export class ImportService implements OnModuleInit, OnModuleDestroy {
     const startedAt = new Date().toISOString();
     await this.db.insert(schema.importJobs).values({ id, workspaceId: ws, status: 'running', kind: 'audit', startedBy: me.id, startedAt, heartbeatAt: startedAt });
     const lines: string[] = [];
-    const imp = this.importer(ws, cfg.savedBy, token, (l) => lines.push(l));
-    let last = 0;
-    imp.onProgress = () => {
-      if (Date.now() - last < 1500) return;
-      last = Date.now();
-      void this.db.update(schema.importJobs).set({ progress: { ...imp.progress }, counts: { ...imp.counts }, log: lines.slice(-100), heartbeatAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
-    };
+    const imp = this.importer(ws, cfg.savedBy, token, (l) => {
+      lines.push(`${new Date().toISOString().slice(11, 19)} ${l}`);
+      save();
+    });
+    // Report progress every few seconds, also while waiting on ClickUp's rate limit.
+    const save = () => void this.db.update(schema.importJobs).set({ progress: { ...imp.progress }, counts: { ...imp.counts }, log: lines.slice(-100), heartbeatAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id)).catch((e: Error) => this.log.error(e.message));
+    const beat = setInterval(save, 5000);
+    imp.onProgress = () => undefined;
     const job = (async () => {
       try {
+        this.log.log(`Audit ${id} started`);
         const report = await imp.audit(cfg.teamId, cfg.spaceIds);
-        await this.db.update(schema.importJobs).set({ status: 'done', report, counts: { ...imp.counts }, progress: { ...imp.progress, step: 'Finished' }, finishedAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
+        clearInterval(beat);
+        await this.db.update(schema.importJobs).set({ status: 'done', report, counts: { ...imp.counts }, log: lines.slice(-100), progress: { ...imp.progress, step: 'Finished' }, finishedAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
+        this.log.log(`Audit ${id} finished after ${imp.counts.requests} ClickUp requests`);
       } catch (e) {
-        await this.db.update(schema.importJobs).set({ status: 'failed', error: (e as Error).message, finishedAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
+        clearInterval(beat);
+        this.log.error(`Audit ${id} failed: ${(e as Error).message}`);
+        await this.db.update(schema.importJobs).set({ status: 'failed', error: (e as Error).message, log: lines.slice(-100), finishedAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
       }
       this.running.delete(id);
     })();

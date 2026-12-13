@@ -490,6 +490,7 @@ export class CleanupController {
 
   @Get() list(@Me() me: MemberRow) { return this.c.list(me); }
   @Post('preview') @HttpCode(200) preview(@Me() me: MemberRow, @Body() b: B) { return this.c.preview(me, b); }
+  @Post('notes') @HttpCode(200) notes(@Me() me: MemberRow, @Body() b: B) { return this.c.notes(me, b); }
   @Post() run(@Me() me: MemberRow, @Body() b: B) { return this.c.run(me, b); }
   @Post(':id/undo') @HttpCode(200) undo(@Me() me: MemberRow, @Param('id') id: string) { return this.c.undo(me, str(id, 64)); }
 }

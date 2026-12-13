@@ -20,17 +20,31 @@ export class CleanupService {
     private rt: RealtimeGateway,
   ) {}
 
+  /**
+   * Which open tasks a clean-up covers. Rules:
+   * - date (default): due date, or created date if none, before `before`
+   * - overdue: has a due date before `before`
+   * - empty: no assignee, no due date, no description, no custom field values, no checklist, no comments, files,
+   *   time or subtasks, and no history beyond being created or imported; created before `before`
+   * - notes: like empty, but it has a description (for review, never closed in bulk)
+   */
   private async plan(me: MemberRow, raw: Record<string, unknown>) {
     this.access.requireAdmin(me);
-    const kind = String(raw.kind) as LocType;
+    const kind = String(raw.kind) as LocType | 'workspace';
     const id = String(raw.id ?? '');
     const before = String(raw.before ?? '');
-    if (!['space', 'folder', 'list'].includes(kind)) throw bad('Choose a space, folder or list');
+    const rule = String(raw.rule ?? 'date') as 'date' | 'overdue' | 'empty' | 'notes';
+    if (!['space', 'folder', 'list', 'workspace'].includes(kind)) throw bad('Choose a space, folder or list');
+    if (!['date', 'overdue', 'empty', 'notes'].includes(rule)) throw bad('Unknown clean-up rule');
     if (!DATE.test(before)) throw bad('Give a date in the form YYYY-MM-DD');
     const ctx = await this.access.load(me);
-    this.access.require(ctx, kind, id, 'full');
-    const lists = ctx.lists.filter((l) => (kind === 'list' ? l.id === id : kind === 'folder' ? l.folderId === id : l.spaceId === id));
-    if (!lists.length) return { kind, id, before, name: '', tasks: [] as { id: string; listId: string; statusId: string; closedAt: string | null; statusChangedAt: string | null; when: string; to: string; parentId: string | null; assigned: boolean }[] };
+    if (kind === 'workspace') {
+      if (me.role !== 'owner') throw bad('Only the owner can clean up the whole workspace');
+    } else this.access.require(ctx, kind, id, 'full');
+    const lists = ctx.lists.filter((l) => (kind === 'workspace' ? true : kind === 'list' ? l.id === id : kind === 'folder' ? l.folderId === id : l.spaceId === id));
+    type Row = { id: string; listId: string; statusId: string; closedAt: string | null; statusChangedAt: string | null; when: string; to: string; parentId: string | null; assigned: boolean; name: string; description: string; createdAt: string; createdBy: string; key: number };
+    const name = kind === 'workspace' ? 'the whole workspace' : kind === 'list' ? lists[0]?.name ?? '' : kind === 'folder' ? ctx.folders.find((f) => f.id === id)?.name ?? '' : ctx.spaces.find((s) => s.id === id)?.name ?? '';
+    if (!lists.length) return { kind, id, before, rule, name, tasks: [] as Row[] };
     const target = new Map<string, string>();
     const open = new Map<string, Set<string>>();
     for (const l of lists) {
@@ -40,16 +54,57 @@ export class CleanupService {
       target.set(l.id, to.id);
       open.set(l.id, new Set(sts.filter((s) => s.group !== 'done' && s.group !== 'closed').map((s) => s.id)));
     }
-    const rows = await this.db
-      .select({ id: schema.tasks.id, listId: schema.tasks.listId, statusId: schema.tasks.statusId, closedAt: schema.tasks.closedAt, statusChangedAt: schema.tasks.statusChangedAt, dueDate: schema.tasks.dueDate, createdAt: schema.tasks.createdAt, parentId: schema.tasks.parentId, assignees: schema.tasks.assignees })
-      .from(schema.tasks)
-      .where(and(inArray(schema.tasks.listId, [...target.keys()]), isNull(schema.tasks.deletedAt)));
-    const name = kind === 'list' ? lists[0].name : kind === 'folder' ? ctx.folders.find((f) => f.id === id)?.name ?? '' : ctx.spaces.find((s) => s.id === id)?.name ?? '';
-    const tasks = rows
-      .filter((r) => !!open.get(r.listId)?.has(r.statusId))
-      .map((r) => ({ ...r, when: r.dueDate ?? r.createdAt.slice(0, 10), to: target.get(r.listId)!, assigned: r.assignees.length > 0 }))
-      .filter((r) => r.when < before);
-    return { kind, id, before, name, tasks };
+    const listIds = [...target.keys()];
+    const rows = (
+      await Promise.all(
+        Array.from({ length: Math.ceil(listIds.length / 500) }, (_, i) =>
+          this.db
+            .select({ id: schema.tasks.id, key: schema.tasks.key, name: schema.tasks.name, description: schema.tasks.description, listId: schema.tasks.listId, statusId: schema.tasks.statusId, closedAt: schema.tasks.closedAt, statusChangedAt: schema.tasks.statusChangedAt, dueDate: schema.tasks.dueDate, startDate: schema.tasks.startDate, createdAt: schema.tasks.createdAt, createdBy: schema.tasks.createdBy, parentId: schema.tasks.parentId, assignees: schema.tasks.assignees, fields: schema.tasks.fields, checklist: schema.tasks.checklist })
+            .from(schema.tasks)
+            .where(and(inArray(schema.tasks.listId, listIds.slice(i * 500, i * 500 + 500)), isNull(schema.tasks.deletedAt))),
+        ),
+      )
+    ).flat();
+    let openRows = rows.filter((r) => !!open.get(r.listId)?.has(r.statusId));
+    if (rule === 'empty' || rule === 'notes') {
+      const blank = (v: unknown) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
+      openRows = openRows.filter((r) => !r.assignees.length && !r.dueDate && !r.checklist.length && Object.values(r.fields ?? {}).every(blank) && r.createdAt.slice(0, 10) < before);
+      openRows = openRows.filter((r) => (rule === 'empty' ? !r.description.trim() : !!r.description.trim()));
+      // Anything that happened on the task rules it out: comments, files, time, subtasks, or history beyond its creation.
+      const ids = openRows.map((r) => r.id);
+      const busy = new Set<string>();
+      for (let i = 0; i < ids.length; i += 5000) {
+        const part = ids.slice(i, i + 5000);
+        const [c, a, t, k, h] = await Promise.all([
+          this.db.selectDistinct({ id: schema.comments.taskId }).from(schema.comments).where(inArray(schema.comments.taskId, part)),
+          this.db.selectDistinct({ id: schema.attachments.taskId }).from(schema.attachments).where(and(inArray(schema.attachments.taskId, part), isNull(schema.attachments.deletedAt))),
+          this.db.selectDistinct({ id: schema.timeEntries.taskId }).from(schema.timeEntries).where(inArray(schema.timeEntries.taskId, part)),
+          this.db.selectDistinct({ id: schema.tasks.parentId }).from(schema.tasks).where(and(inArray(schema.tasks.parentId, part), isNull(schema.tasks.deletedAt))),
+          this.db
+            .selectDistinct({ id: schema.activity.taskId })
+            .from(schema.activity)
+            .where(and(inArray(schema.activity.taskId, part), sql`${schema.activity.text} not like 'created this task%' and ${schema.activity.text} not like 'imported this task%'`)),
+        ]);
+        for (const x of [...c, ...a, ...t, ...k, ...h]) if (x.id) busy.add(x.id);
+      }
+      openRows = openRows.filter((r) => !busy.has(r.id));
+    }
+    const tasks: Row[] = openRows
+      .map((r) => ({ ...r, when: rule === 'empty' || rule === 'notes' ? r.createdAt.slice(0, 10) : r.dueDate ?? r.createdAt.slice(0, 10), to: target.get(r.listId)!, assigned: r.assignees.length > 0 }))
+      .filter((r) => (rule === 'overdue' ? !!r.dueDate && r.dueDate < before : r.when < before));
+    return { kind, id, before, rule, name, tasks };
+  }
+
+  /** Note-only tasks (rule "notes"), with their text, to review before deciding. */
+  async notes(me: MemberRow, raw: Record<string, unknown>) {
+    const p = await this.plan(me, { ...raw, rule: 'notes' });
+    const ctx = await this.access.load(me);
+    const where = (listId: string) => {
+      const l = ctx.lists.find((x) => x.id === listId);
+      const f = l?.folderId ? ctx.folders.find((x) => x.id === l.folderId)?.name : null;
+      return [ctx.spaces.find((x) => x.id === l?.spaceId)?.name, f, l?.name].filter(Boolean).join(' / ');
+    };
+    return p.tasks.map((t) => ({ id: t.id, key: t.key, name: t.name, description: t.description, where: where(t.listId), createdAt: t.createdAt.slice(0, 10), createdBy: t.createdBy, parent: !!t.parentId }));
   }
 
   /** How many tasks a clean-up would close, before doing it. */
@@ -60,16 +115,18 @@ export class CleanupService {
   }
 
   async run(me: MemberRow, raw: Record<string, unknown>) {
+    if (raw.rule === 'notes') throw bad('Note-only tasks are reviewed one by one, not closed in bulk');
     const p = await this.plan(me, raw);
     if (!p.tasks.length) return { id: null, count: 0 };
     const batchId = uid('bc-');
-    const label = `marked done in a clean-up of old open tasks in ${p.name}`;
+    const label =
+      p.rule === 'overdue' ? `marked done in a clean-up: overdue since before ${p.before}` : p.rule === 'empty' ? 'marked done in a clean-up: an empty task (no assignee, date, notes or activity)' : `marked done in a clean-up of old open tasks in ${p.name}`;
     await this.db.transaction(async (tx) => {
       await tx.insert(schema.bulkChanges).values({
         id: batchId,
         workspaceId: me.workspaceId,
         actorId: me.id,
-        label: `${p.tasks.length} open tasks in ${p.name} from before ${p.before}`,
+        label: p.rule === 'overdue' ? `${p.tasks.length} tasks overdue since before ${p.before} in ${p.name}` : p.rule === 'empty' ? `${p.tasks.length} empty tasks created before ${p.before} in ${p.name}` : `${p.tasks.length} open tasks in ${p.name} from before ${p.before}`,
         changes: p.tasks.map((t) => ({ taskId: t.id, statusId: t.statusId, closedAt: t.closedAt, statusChangedAt: t.statusChangedAt, to: t.to })),
       });
       // Group by the status it moves to and the day it is dated to, so it is a few statements, not thousands.

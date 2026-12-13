@@ -108,7 +108,7 @@ export class ClickUpImporter {
       if (res.status === 429) {
         const reset = Number(res.headers.get('x-ratelimit-reset'));
         const wait = reset ? Math.max(1000, reset * 1000 - Date.now()) : 60_000;
-        this.log(`ClickUp rate limit reached, waiting ${Math.round(wait / 1000)} s`);
+        this.log(`ClickUp rate limit reached on ${path.split('?')[0]}, waiting ${Math.round(wait / 1000)} s`);
         await sleep(Math.min(wait, 70_000));
         continue;
       }
@@ -354,6 +354,8 @@ export class ClickUpImporter {
    */
   async audit(teamId: string, syncedSpaceIds: string[]) {
     const report: Record<string, unknown> = {};
+    this.step('Connecting to ClickUp');
+    this.log('Reading the ClickUp workspace');
     const { teams } = await this.get<{ teams: { id: string; name: string; members: { user: CuUser }[] }[] }>('/team');
     const team = teams.find((t) => t.id === teamId);
     if (!team) throw new Error('That ClickUp workspace was not found for this token');

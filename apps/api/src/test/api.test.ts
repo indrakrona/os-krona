@@ -1150,3 +1150,48 @@ test('ClickUp audit compares without changing anything; syncs keep clean-up clos
   assert.equal((await owner.get('/api/bootstrap')).body.members.length, people, 'the audit adds nobody');
   await owner.post(`/api/cleanup/${cl.id}/undo`);
 });
+
+test('clean-up rules: overdue for years, empty tasks, and note-only tasks for review', async () => {
+  const sp = (await owner.post('/api/spaces', { name: 'Rules space', color: '#16171D' })).body;
+  await owner.post('/api/folders', { folder: { spaceId: sp.id, name: 'F' }, lists: [{ name: 'L' }] });
+  const listId = (await owner.get('/api/bootstrap')).body.lists.find((l: { spaceId: string }) => l.spaceId === sp.id).id;
+  const mk = async (body: Record<string, unknown>) => (await owner.post('/api/tasks', { listId, ...body })).body;
+  const oldDue = await mk({ name: 'Due 2022', dueDate: '2022-01-10', assignees: [ids.member] });
+  const recentDue = await mk({ name: 'Due last year', dueDate: '2025-06-01' });
+  const empty = await mk({ name: 'Empty one' });
+  const note = await mk({ name: 'Wifi password note', description: 'Office wifi: ask HR' });
+  const commented = await mk({ name: 'Has a comment' });
+  await owner.post(`/api/tasks/${commented.id}/comments`, { body: 'hello' });
+  const withSub = await mk({ name: 'Has a subtask' });
+  await owner.post('/api/tasks', { listId, parentId: withSub.id, name: 'child', dueDate: '2030-01-01' });
+  const assigned = await mk({ name: 'Assigned, no date', assignees: [ids.member] });
+  // Make the empty-ish ones look old.
+  const { schema } = await import('../db');
+  const { inArray } = await import('drizzle-orm');
+  const db = (app.get(ImportService) as unknown as { db: any }).db;
+  await db.update(schema.tasks).set({ createdAt: '2025-01-05T03:00:00Z' }).where(inArray(schema.tasks.id, [empty.id, note.id, commented.id, withSub.id, assigned.id]));
+
+  const pv = async (body: Record<string, unknown>) => (await owner.post('/api/cleanup/preview', { kind: 'space', id: sp.id, ...body })).body;
+  const od = await pv({ rule: 'overdue', before: '2024-12-13' });
+  assert.equal(od.count, 1, 'only the task due in 2022');
+  const em = await pv({ rule: 'empty', before: '2026-09-14' });
+  assert.equal(em.count, 1, 'only the truly empty task');
+  const notes = (await owner.post('/api/cleanup/notes', { kind: 'space', id: sp.id, before: '2026-09-14' })).body;
+  assert.deepEqual(notes.map((n: { name: string }) => n.name), ['Wifi password note']);
+  assert.equal(notes[0].description, 'Office wifi: ask HR');
+  assert.equal((await owner.post('/api/cleanup', { kind: 'space', id: sp.id, rule: 'notes', before: '2026-09-14' })).status, 400, 'notes are never closed in bulk');
+
+  const r1 = (await owner.post('/api/cleanup', { kind: 'space', id: sp.id, rule: 'overdue', before: '2024-12-13' })).body;
+  const r2 = (await owner.post('/api/cleanup', { kind: 'space', id: sp.id, rule: 'empty', before: '2026-09-14' })).body;
+  assert.equal(r1.count + r2.count, 2);
+  const t = (await owner.get(`/api/tasks/${oldDue.id}`)).body;
+  assert.match(t.activity.at(-1).text, /overdue since before 2024-12-13/);
+  assert.match((await owner.get(`/api/tasks/${empty.id}`)).body.activity.at(-1).text, /an empty task/);
+  for (const keep of [recentDue, note, commented, withSub, assigned]) {
+    const x = (await owner.get(`/api/tasks/${keep.id}`)).body;
+    assert.ok(!x.activity.some((a: { text: string }) => a.text.startsWith('marked done in a clean-up')), `${x.name} stays open`);
+  }
+  // Workspace-wide is for the owner only.
+  assert.equal((await member.post('/api/cleanup/preview', { kind: 'workspace', rule: 'empty', before: '2026-09-14' })).status, 400);
+  assert.equal((await owner.post('/api/cleanup/preview', { kind: 'workspace', rule: 'empty', before: '2026-09-14' })).status, 200);
+});
