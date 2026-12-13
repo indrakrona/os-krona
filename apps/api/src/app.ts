@@ -1,3 +1,8 @@
+import { config } from './core/base';
+import { ApiKeysService } from './api/keys.service';
+import { ApiV1Controller, ApiKeysController, ApiDocsController } from './api/controllers';
+import { WebhooksService } from './api/webhooks.service';
+import { ApiV1Service } from './api/v1.service';
 import 'reflect-metadata';
 import { existsSync } from 'fs';
 import { join } from 'path';
@@ -37,7 +42,7 @@ class AppModule {
   static with(db: DB): DynamicModule {
     return {
       module: AppModule,
-      controllers: [AuthController, WorkspaceController, StructureController, TasksController, ImportController, AttachmentsController, DriveController, TimeController, DashboardController, AccessController, ConnectionsController, CleanupController],
+      controllers: [AuthController, WorkspaceController, StructureController, TasksController, ImportController, AttachmentsController, DriveController, TimeController, DashboardController, AccessController, ConnectionsController, CleanupController, ApiV1Controller, ApiKeysController, ApiDocsController],
       providers: [
         { provide: DB_TOKEN, useFactory: () => db },
         { provide: APP_GUARD, useClass: AuthGuard },
@@ -61,6 +66,9 @@ class AppModule {
         DashboardService,
         OAuthService,
         CleanupService,
+        ApiKeysService,
+        WebhooksService,
+        ApiV1Service,
       ],
     };
   }
@@ -78,6 +86,20 @@ export async function createApp(opts: { databaseUrl?: string; logger?: boolean }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    next();
+  });
+  // The public API can be called from other sites' pages with an API key. Cookies never count there for
+  // another site's request, so a page elsewhere cannot act as a signed-in person.
+  app.use('/api/v1', (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const origin = req.headers.origin;
+    if (origin && origin !== config().appUrl) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE');
+      res.setHeader('Access-Control-Max-Age', '600');
+      if (req.method === 'OPTIONS') return void res.status(204).end();
+      (req as express.Request & { cookies: Record<string, string> }).cookies = {};
+    }
     next();
   });
   // Claude connector: OAuth + MCP. Before the static files, whose fallback would answer every GET.

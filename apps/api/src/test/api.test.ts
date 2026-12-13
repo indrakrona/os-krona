@@ -1282,3 +1282,153 @@ test('reviewed note-only lists can be closed list by list; the audit checks for 
   const dup = await app.get(ImportService).duplicates(b.me.workspaceId);
   assert.equal(dup.sameClickUpItem, 0, 'never two copies of one ClickUp task');
 });
+
+test('public API: keys act as their maker, read keys only read, keys reach /api/v1 only', async () => {
+  const call = async (key: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const res = await fetch(base + path, { method, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  };
+  assert.equal((await owner.post('/api/api-keys', { name: '' })).status, 400, 'a key needs a name');
+  assert.equal((await guest.post('/api/api-keys', { name: 'Mine' })).status, 403, 'guests cannot make keys');
+  const rk = (await owner.post('/api/api-keys', { name: 'Reports', scope: 'read' })).body;
+  const wk = (await owner.post('/api/api-keys', { name: 'Website form', scope: 'write' })).body;
+  assert.match(rk.key, /^kos_/);
+  assert.equal(rk.scope, 'read');
+  const listed = (await owner.get('/api/api-keys')).body;
+  assert.ok(listed.some((k: { id: string; key?: string }) => k.id === wk.id && !k.key), 'keys are never shown again');
+
+  assert.equal((await call(rk.key, 'GET', '/api/bootstrap')).status, 403, 'keys do not open the app routes');
+  assert.equal((await call(rk.key, 'GET', '/api/api-keys')).status, 403, 'keys cannot manage keys');
+  assert.equal((await call('kos_nope', 'GET', '/api/v1/me')).status, 401);
+  const me = (await call(rk.key, 'GET', '/api/v1/me')).body;
+  assert.equal(me.email, 'indra@krona.co.id');
+
+  const sp = (await call(rk.key, 'GET', '/api/v1/spaces')).body.spaces;
+  const anyList = sp.flatMap((s: { lists: { id: string }[]; folders: { lists: { id: string }[] }[] }) => [...s.lists, ...s.folders.flatMap((f) => f.lists)]).find((l: { statuses: unknown[] }) => l.statuses.length);
+  assert.ok(anyList, 'lists come with their statuses');
+  assert.equal((await call(rk.key, 'POST', '/api/v1/tasks', { list: anyList.id, name: 'x' })).status, 403, 'read keys cannot write');
+
+  const since = new Date(Date.now() - 1000).toISOString();
+  const made = await call(wk.key, 'POST', '/api/v1/tasks', { list: anyList.id, name: 'From the website form', description: '**Budget**: 10jt', assignees: ['me'], dueDate: '2026-12-20', priority: 'high' });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.match(made.body.ref, /^KR-\d+$/);
+  assert.equal(made.body.assignees[0].email, 'indra@krona.co.id');
+  assert.equal(made.body.description, '**Budget**: 10jt');
+  assert.ok(made.body.url.includes('#task-'));
+  assert.equal((await call(wk.key, 'POST', '/api/v1/tasks', { list: anyList.id, name: 'x', status: 'Nope' })).status, 400);
+
+  const done = await call(wk.key, 'PATCH', `/api/v1/tasks/${made.body.ref}`, { status: 'done' });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.done, true);
+  const c = await call(wk.key, 'POST', `/api/v1/tasks/${made.body.ref}/comments`, { body: 'Sent by the API' });
+  assert.equal(c.status, 201);
+  assert.equal(c.body.body, 'Sent by the API');
+  const t = await call(wk.key, 'POST', `/api/v1/tasks/${made.body.ref}/time`, { minutes: 30, note: 'call' });
+  assert.equal(t.status, 201);
+  assert.equal(t.body.entries[0].minutes, 30);
+  const full = (await call(rk.key, 'GET', `/api/v1/tasks/${made.body.ref}`)).body;
+  assert.equal(full.comments.at(-1).body, 'Sent by the API');
+  assert.equal(full.timeSpentMinutes, 30);
+  assert.ok((await owner.get(`/api/tasks/${made.body.id}`)).body.activity.some((a: { text: string }) => /created this task/.test(a.text)), 'recorded in history like any change');
+
+  const changed = (await call(rk.key, 'GET', `/api/v1/tasks?updatedSince=${encodeURIComponent(since)}&limit=200`)).body;
+  assert.ok(changed.tasks.some((x: { id: string }) => x.id === made.body.id), 'changes since a time');
+  const open = (await call(rk.key, 'GET', `/api/v1/tasks?list=${anyList.id}&status=open&limit=200`)).body;
+  assert.ok(!open.tasks.some((x: { id: string }) => x.id === made.body.id), 'finished tasks are not open');
+  const page1 = (await call(rk.key, 'GET', '/api/v1/tasks?limit=1')).body;
+  assert.equal(page1.tasks.length, 1);
+  assert.ok(page1.nextCursor);
+  const page2 = (await call(rk.key, 'GET', `/api/v1/tasks?limit=1&cursor=${page1.nextCursor}`)).body;
+  assert.notEqual(page2.tasks[0].id, page1.tasks[0].id);
+
+  // Other sites' pages can call with a key, but a signed-in cookie does not count for them.
+  const cors = await fetch(base + '/api/v1/me', { headers: { origin: 'https://evil.example', cookie: owner.cookie } });
+  assert.equal(cors.status, 401);
+  assert.equal(cors.headers.get('access-control-allow-origin'), '*');
+
+  assert.equal((await call(wk.key, 'DELETE', `/api/v1/tasks/${made.body.ref}`)).status, 200);
+  assert.equal((await call(rk.key, 'GET', `/api/v1/tasks/${made.body.ref}`)).status, 404);
+  assert.equal((await owner.del(`/api/api-keys/${rk.id}`)).status, 200);
+  assert.equal((await call(rk.key, 'GET', '/api/v1/me')).status, 401, 'revoked keys stop working');
+
+  const docs = await fetch(base + '/api/docs');
+  assert.equal(docs.status, 200);
+  assert.match(await docs.text(), /X-KOS-Signature/);
+  assert.equal(((await (await fetch(base + '/api/v1/openapi.json')).json()) as { openapi: string }).openapi, '3.1.0');
+});
+
+test('webhooks: signed deliveries for task events, only what the maker can see, retries', async () => {
+  const { WebhooksService, privateAddress } = await import('../api/webhooks.service');
+  const { createHmac } = await import('crypto');
+  const hooks = app.get(WebhooksService);
+  assert.equal(privateAddress('10.1.2.3'), true);
+  assert.equal(privateAddress('169.254.169.254'), true);
+  assert.equal(privateAddress('8.8.8.8'), false);
+  assert.equal((await owner.post('/api/v1/webhooks', { name: 'x', url: 'http://example.com/h', events: ['task.created'] })).status, 400, 'https only');
+  assert.equal((await owner.post('/api/v1/webhooks', { name: 'x', url: 'https://127.0.0.1/h', events: ['task.created'] })).status, 400, 'no internal addresses');
+  assert.equal((await guest.post('/api/v1/webhooks', { name: 'x', url: 'https://a.example/h', events: ['*'] })).status, 403, 'owners and admins only');
+
+  const got: { url: string; headers: Record<string, string>; body: string }[] = [];
+  let answer = 200;
+  hooks.allowPrivate = true;
+  hooks.fetchImpl = async (url, init) => {
+    got.push({ url, headers: init.headers as Record<string, string>, body: String(init.body) });
+    return new Response('', { status: answer });
+  };
+  const w = await owner.post('/api/v1/webhooks', { name: 'Slack bridge', url: 'https://hooks.example/kos', events: ['task.created', 'task.completed', 'comment.created'] });
+  assert.equal(w.status, 201, JSON.stringify(w.body));
+  assert.match(w.body.secret, /^whsec_/);
+  const ping = await owner.post(`/api/v1/webhooks/${w.body.id}/ping`);
+  assert.equal(ping.body.ok, true);
+
+  const b = (await owner.get('/api/bootstrap')).body;
+  const list = b.lists.find((l: { archived?: boolean }) => !l.archived);
+  const wait = async (n: number) => {
+    for (let i = 0; i < 50 && got.length < n; i++) await new Promise((r) => setTimeout(r, 20));
+  };
+  got.length = 0;
+  const task = (await owner.post('/api/tasks', { listId: list.id, name: 'Hook me' })).body;
+  await wait(1);
+  const d = got[0];
+  assert.equal(d.headers['x-kos-event'], 'task.created');
+  const sig = 'sha256=' + createHmac('sha256', w.body.secret).update(`${d.headers['x-kos-timestamp']}.${d.body}`).digest('hex');
+  assert.equal(d.headers['x-kos-signature'], sig, 'signed with the secret');
+  const payload = JSON.parse(d.body) as { data: { task: { name: string; ref: string } } };
+  assert.equal(payload.data.task.name, 'Hook me');
+  assert.equal(payload.data.task.ref, `KR-${task.key}`);
+
+  got.length = 0;
+  await owner.post(`/api/tasks/${task.id}/comments`, { body: 'Ping @nobody' });
+  await wait(1);
+  assert.equal(got[0].headers['x-kos-event'], 'comment.created');
+  assert.equal(JSON.parse(got[0].body).data.comment.body, 'Ping @nobody');
+
+  // Failures are retried later, not lost.
+  answer = 500;
+  got.length = 0;
+  const sts = b.spaces.find((s: { id: string }) => s.id === list.spaceId).statuses;
+  const doneId = (list.statuses ?? sts).find((s: { group: string }) => s.group === 'done' || s.group === 'closed').id;
+  await owner.patch(`/api/tasks/${task.id}`, { statusId: doneId });
+  await wait(1);
+  assert.equal(got[0].headers['x-kos-event'], 'task.completed');
+  let view = (await owner.get('/api/v1/webhooks')).body.find((x: { id: string }) => x.id === w.body.id);
+  const failed = view.deliveries.find((x: { event: string }) => x.event === 'task.completed');
+  assert.equal(failed.status, 'pending');
+  assert.equal(view.failures, 1);
+  answer = 200;
+  await owner.post(`/api/v1/webhooks/${w.body.id}/deliveries/${failed.id}/redeliver`);
+  view = (await owner.get('/api/v1/webhooks')).body.find((x: { id: string }) => x.id === w.body.id);
+  assert.equal(view.deliveries.find((x: { id: string }) => x.id === failed.id).status, 'done');
+  assert.equal(view.failures, 0);
+
+  // Limited to one list: events elsewhere are not sent.
+  const other = b.lists.find((l: { id: string; archived?: boolean }) => l.id !== list.id && !l.archived);
+  await owner.patch(`/api/v1/webhooks/${w.body.id}`, { locationType: 'list', locationId: other.id });
+  got.length = 0;
+  await owner.post('/api/tasks', { listId: list.id, name: 'Not for this hook' });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(got.length, 0);
+  assert.equal((await owner.del(`/api/v1/webhooks/${w.body.id}`)).status, 200);
+  hooks.allowPrivate = false;
+});

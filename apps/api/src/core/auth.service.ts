@@ -1,3 +1,4 @@
+import { ApiKeysService, type KeyAuth } from '../api/keys.service';
 import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { createHash, randomBytes } from 'crypto';
@@ -89,11 +90,22 @@ export class AuthGuard implements CanActivate {
   constructor(
     private reflector: Reflector,
     private auth: AuthService,
+    private keys: ApiKeysService,
   ) {}
 
   async canActivate(ctx: ExecutionContext) {
     if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()])) return true;
-    const req = ctx.switchToHttp().getRequest<Request & { member?: MemberRow }>();
+    const req = ctx.switchToHttp().getRequest<Request & { member?: MemberRow; apiKey?: KeyAuth }>();
+    // API keys open the public API (/api/v1) only, never the app's own routes.
+    const header = req.headers?.authorization;
+    if (typeof header === 'string' && /^Bearer\s+kos_/i.test(header)) {
+      if (!String(req.path ?? req.url).startsWith('/api/v1/')) throw fail(403, 'API keys work on /api/v1 only');
+      const k = (await this.keys.authenticate(header))!;
+      if (k.scope === 'read' && !['GET', 'HEAD'].includes(req.method)) throw fail(403, 'This API key can only read. Make a key with write access to change things.');
+      req.member = k.member;
+      req.apiKey = k;
+      return true;
+    }
     const m = await this.auth.memberFromToken(req.cookies?.[COOKIE]);
     if (!m) throw fail(401, 'Sign in to continue');
     req.member = m;

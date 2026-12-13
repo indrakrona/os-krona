@@ -1288,3 +1288,27 @@ button.acell:hover:not(:disabled) { border-color: var(--line-2); background: var
 .updatebar { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 80; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; background: var(--ink); color: #fff; font-size: 13.5px; box-shadow: var(--float-shadow); border: 1px solid rgba(255, 255, 255, 0.12); }
 .updatebar .ic { width: 16px; height: 16px; color: var(--coral); }
 .updatebar .btn { background: #fff; color: var(--ink); border-color: #fff; }
+
+/* API keys and webhooks (profile page) */
+.fld select { height: 40px; padding: 0 10px; border: 1px solid var(--line-2); background: var(--bg); font: 14px var(--b); color: var(--text); }
+.fld .seg { align-self: flex-start; }
+.api-secret { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--ink); background: var(--bg); }
+.api-secret b { font: 700 14px var(--h); }
+.api-secret p { margin: 0; font-size: 13px; color: var(--text-2); }
+.api-secret > .btn { justify-self: start; }
+.api-prefix { font: 500 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+.api-events { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+.api-hook { border: 1px solid var(--line); }
+.api-hook .mcp-conn { border: 0; align-items: flex-start; }
+.api-hook small { overflow-wrap: anywhere; }
+.api-hook__acts { flex-direction: row !important; flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
+.api-hook__acts .btn { padding: 0 8px; }
+.api-off { font: 700 11px var(--h); font-style: normal; color: var(--coral-d); margin-left: 6px; }
+.api-dels { border-top: 1px solid var(--line); padding: 8px 12px; display: grid; gap: 6px; font-size: 13px; }
+.api-del { display: grid; grid-template-columns: 10px auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.api-del small { color: var(--muted); overflow-wrap: anywhere; }
+.api-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.api-dot--done { background: #2F8F5B; }
+.api-dot--failed { background: var(--coral); }
+.api-dot--pending { background: #B7791F; }
+@media (max-width: 640px) { .api-events { grid-template-columns: minmax(0, 1fr); } .api-hook .mcp-conn { flex-direction: column; } .api-hook__acts { justify-content: flex-start; } }

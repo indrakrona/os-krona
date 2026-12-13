@@ -3,6 +3,7 @@ import { useStore, useMe } from '../store';
 import { del, get, patch, SERVER } from '../lib/api';
 import { TopShell } from './LocationView';
 import { Avatar } from './ui';
+import { ApiKeys, Webhooks } from './ApiSettings';
 
 const ROLE: Record<string, string> = { owner: 'Owner', admin: 'Admin', member: 'Member', guest: 'Guest' };
 
@@ -122,6 +123,8 @@ export function SettingsView() {
             </div>
           </section>
           {SERVER && <ConnectClaude />}
+          {SERVER && <ApiKeys />}
+          {SERVER && (me.role === 'owner' || me.role === 'admin') && <Webhooks />}
         </div>
       </div>
     </>

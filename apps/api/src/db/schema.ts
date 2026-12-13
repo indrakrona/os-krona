@@ -458,3 +458,58 @@ export const clickupDocs = pgTable(
   },
   (t) => ({ external: uniqueIndex('clickup_docs_ws_external').on(t.workspaceId, t.externalId) }),
 );
+
+/** Personal API keys: a program acts as this person, with this person's access. Only a hash is kept. */
+export const apiKeys = pgTable(
+  'api_keys',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    memberId: text('member_id').notNull(),
+    name: text('name').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    /** The first characters of the key, shown so people can tell keys apart. */
+    prefix: text('prefix').notNull(),
+    scope: text('scope').notNull().default('read').$type<'read' | 'write'>(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    lastUsedAt: ts('last_used_at'),
+    expiresAt: ts('expires_at'),
+    revokedAt: ts('revoked_at'),
+  },
+  (t) => ({ hash: uniqueIndex('api_keys_hash').on(t.tokenHash) }),
+);
+
+/** Webhooks: K-OS posts events to another platform. Sent as the person who made it, so only what they can see. */
+export const webhooks = pgTable('webhooks', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  createdBy: text('created_by').notNull(),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  /** Sealed; used to sign every delivery. */
+  secretSealed: text('secret_sealed').notNull(),
+  events: jsonb('events').notNull().$type<string[]>().default([]),
+  /** Only events from this space, folder or list (all when empty). */
+  locationType: text('location_type').$type<'space' | 'folder' | 'list'>(),
+  locationId: text('location_id'),
+  active: boolean('active').notNull().default(true),
+  failures: integer('failures').notNull().default(0),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  lastDeliveryAt: ts('last_delivery_at'),
+  disabledReason: text('disabled_reason'),
+});
+
+/** Each event sent to a webhook, with its result, kept two weeks for the delivery log and retries. */
+export const webhookDeliveries = pgTable('webhook_deliveries', {
+  id: text('id').primaryKey(),
+  webhookId: text('webhook_id').notNull(),
+  event: text('event').notNull(),
+  payload: jsonb('payload').notNull(),
+  status: text('status').notNull().default('pending').$type<'pending' | 'done' | 'failed'>(),
+  attempts: integer('attempts').notNull().default(0),
+  responseCode: integer('response_code'),
+  error: text('error'),
+  nextAttemptAt: ts('next_attempt_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  deliveredAt: ts('delivered_at'),
+});

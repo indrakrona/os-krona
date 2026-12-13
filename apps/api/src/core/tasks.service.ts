@@ -1,3 +1,4 @@
+import { WebhooksService } from '../api/webhooks.service';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { schema, type DB } from '../db';
@@ -30,6 +31,7 @@ export class TasksService {
     private notify: NotifyService,
     private rt: RealtimeGateway,
     private drive: DriveService,
+    private hooks: WebhooksService,
   ) {}
 
   private statusSource(ctx: Ctx) {
@@ -107,11 +109,13 @@ export class TasksService {
     await this.db.insert(schema.activity).values(lines.map((text) => ({ id: uid('a-'), workspaceId: ws, taskId, actorId, text, at: now })));
   }
 
-  async broadcast(taskId: string) {
+  /** Send a changed task to everyone looking at it, and to webhooks (as task.updated unless told otherwise). */
+  async broadcast(taskId: string, event: 'task.created' | 'task.updated' | 'comment.created' | null = 'task.updated', extra: { commentId?: string } = {}) {
     // Comments, files and time change the task without touching its row: mark it changed for "since" loads.
     await this.db.update(schema.tasks).set({ changedAt: sql`now()` }).where(eq(schema.tasks.id, taskId));
     const t = await this.data.task(taskId);
     if (t) await this.rt.emitForList((await this.data.taskRow(taskId))!.workspaceId, t.listId, 'task:upsert', t);
+    if (t && event) void this.hooks.emit(event, taskId, extra);
     return t;
   }
 
@@ -169,7 +173,7 @@ export class TasksService {
       await this.broadcast(parentId);
     }
     if (assignees.length) await this.notify.notify({ workspaceId: me.workspaceId, taskId: id, taskName: row.name, actorId: me.id, recipients: assignees, kind: 'assigned', text: 'assigned you' });
-    return this.broadcast(id);
+    return this.broadcast(id, 'task.created');
   }
 
   async update(me: MemberRow, id: string, raw: Record<string, unknown>) {
@@ -214,6 +218,7 @@ export class TasksService {
     await this.log(me.workspaceId, id, me.id, lines);
     await this.fanOut(me, row, before, p, sts);
     const out = await this.broadcast(id);
+    if (hist.closedAt) void this.hooks.emit('task.completed', id);
     if ('startDate' in p || 'dueDate' in p) await this.shiftDependents(me, ctx, id);
     // Repeating: finishing the task makes the next copy (for both "when done" and "on schedule").
     const repeat = 'repeat' in p ? p.repeat : row.repeat;
@@ -267,7 +272,7 @@ export class TasksService {
     if (row.assignees.length) await this.notify.notify({ workspaceId: row.workspaceId, taskId: next.id, taskName: row.name, actorId, recipients: row.assignees.filter((a) => a !== actorId), kind: 'assigned', text: `repeated a task for you${when ? `, ${when}` : ''}` });
     await this.broadcast(id);
     for (const s of await this.db.select({ id: schema.tasks.id }).from(schema.tasks).where(eq(schema.tasks.parentId, next.id))) await this.broadcast(s.id);
-    await this.broadcast(next.id);
+    await this.broadcast(next.id, 'task.created');
     this.drive.kick(row.workspaceId);
     return next.id;
   }
@@ -369,6 +374,7 @@ export class TasksService {
     const now = new Date().toISOString();
     await this.db.update(schema.tasks).set({ deletedAt: now }).where(or(eq(schema.tasks.id, id), eq(schema.tasks.parentId, id)));
     await this.rt.emitForList(me.workspaceId, row.listId, 'task:remove', { id });
+    void this.hooks.emit('task.deleted', id);
     if (row.parentId) await this.broadcast(row.parentId);
     return { ok: true };
   }
@@ -418,6 +424,6 @@ export class TasksService {
     const base = { workspaceId: me.workspaceId, taskId: id, taskName: row.name, actorId: me.id };
     if (canSee.length) await this.notify.notify({ ...base, recipients: canSee, kind: 'mention', text: `mentioned you: "${snippet}"` });
     await this.notify.notify({ ...base, recipients: row.watchers.filter((w) => !canSee.includes(w)), kind: 'comment', text: `commented: "${snippet}"` });
-    return this.broadcast(id);
+    return this.broadcast(id, 'comment.created', { commentId });
   }
 }
