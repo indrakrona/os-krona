@@ -22,6 +22,7 @@ import { config } from './core/base';
 import { uid } from './domain/logic';
 import type { LocType } from './core/access.service';
 import { OAuthService } from './mcp/oauth';
+import { CleanupService } from './core/cleanup.service';
 
 type B = Record<string, unknown>;
 
@@ -479,4 +480,15 @@ export class ConnectionsController {
   remove(@Me() me: MemberRow, @Param('clientId') clientId: string) {
     return this.oauth.disconnect(me, str(clientId, 80));
   }
+}
+
+/** Close old open tasks in bulk (owners and admins), with undo. */
+@Controller('api/cleanup')
+export class CleanupController {
+  constructor(private c: CleanupService) {}
+
+  @Get() list(@Me() me: MemberRow) { return this.c.list(me); }
+  @Post('preview') @HttpCode(200) preview(@Me() me: MemberRow, @Body() b: B) { return this.c.preview(me, b); }
+  @Post() run(@Me() me: MemberRow, @Body() b: B) { return this.c.run(me, b); }
+  @Post(':id/undo') @HttpCode(200) undo(@Me() me: MemberRow, @Param('id') id: string) { return this.c.undo(me, str(id, 64)); }
 }

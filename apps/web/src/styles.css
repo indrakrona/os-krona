@@ -1061,6 +1061,9 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .fld input:focus { border-color: var(--text); }
 .set-act { display: flex; align-items: center; gap: 12px; font-size: 13px; }
 .desc--loading { display: flex; align-items: center; color: var(--muted); font-size: 13.5px; }
+.cleanup-pv { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); font-size: 13.5px; margin-top: 12px; }
+.cleanup-pv b { font: 600 15px var(--h); }
+.cleanup-notes { margin: 12px 0 0; padding-left: 18px; font-size: 13px; color: var(--text-2); display: grid; gap: 3px; }
 .mcp-url { display: flex; gap: 10px; align-items: center; }
 .mcp-url code { flex: 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--line); background: var(--bg); font: 600 13px var(--h); overflow-wrap: anywhere; user-select: all; }
 .mcp-steps { margin: 0; padding-left: 20px; font-size: 13px; color: var(--text-2); display: grid; gap: 4px; }

@@ -406,3 +406,15 @@ export const oauthTokens = pgTable(
   },
   (t) => ({ byAccess: index('oauth_tokens_access').on(t.accessHash), byRefresh: index('oauth_tokens_refresh').on(t.refreshHash), byMember: index('oauth_tokens_member').on(t.memberId) }),
 );
+
+/** Bulk clean-ups (closing old open tasks), kept so they can be undone. */
+export const bulkChanges = pgTable('bulk_changes', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  actorId: text('actor_id').notNull(),
+  label: text('label').notNull(),
+  /** What each task was before: restored on undo. */
+  changes: jsonb('changes').notNull().$type<{ taskId: string; statusId: string; closedAt: string | null; statusChangedAt: string | null; to: string }[]>(),
+  at: ts('at').notNull().defaultNow(),
+  undoneAt: ts('undone_at'),
+});

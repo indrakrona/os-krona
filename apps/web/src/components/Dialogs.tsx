@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { ArrowDown, ArrowUp, Check, Lock, Plus, Trash2 } from 'lucide-react';
 import { useStore, statusesForList } from '../store';
@@ -6,7 +6,7 @@ import { Modal } from './ui';
 import { STATUS_COLORS } from '../data/seed';
 import type { FieldType, Status, StatusGroup, GrantLevel } from '../types';
 import { GRANT_LABEL, GRANT_ORDER, effective } from '../lib/access';
-import { patch as apiPatch, put as apiPut } from '../lib/api';
+import { patch as apiPatch, put as apiPut, post as apiPost } from '../lib/api';
 import { Avatar } from './ui';
 import { uid } from '../lib/util';
 import { GROUP_LABEL, GROUP_ORDER } from '../lib/view';
@@ -20,7 +20,8 @@ export type Dialog =
   | { type: 'delete'; kind: Kind; id: string; name: string }
   | { type: 'statuses'; kind: 'space' | 'list'; id: string }
   | { type: 'field'; listId: string }
-  | { type: 'share'; kind: Kind; id: string };
+  | { type: 'share'; kind: Kind; id: string }
+  | { type: 'cleanup'; kind: Kind; id: string; name: string };
 
 export const useDialog = create<{ d: Dialog | null; open: (d: Dialog) => void; close: () => void }>((set) => ({
   d: null,
@@ -51,6 +52,8 @@ export function Dialogs() {
       return <FieldDialog listId={d.listId} onClose={close} />;
     case 'share':
       return <ShareDialog kind={d.kind} id={d.id} onClose={close} />;
+    case 'cleanup':
+      return <CleanupDialog {...d} onClose={close} />;
   }
 }
 
@@ -504,6 +507,118 @@ function ShareDialog({ kind, id, onClose }: { kind: Kind; id: string; onClose: (
           <div className="whocan__g"><b>Owners and admins</b><span className="muted">{admins} with Full access everywhere</span></div>
         </div>
       </div>
+    </Modal>
+  );
+}
+
+interface CleanupPreview {
+  count: number;
+  subtasks: number;
+  assigned: number;
+  oldest: string | null;
+  newest: string | null;
+}
+
+const fmtDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** Mark old open tasks done in one go: quietly, dated to their own dates, with undo. */
+function CleanupDialog({ kind, id, name, onClose }: { kind: Kind; id: string; name: string; onClose: () => void }) {
+  const store = useStore();
+  const [before, setBefore] = useState(() => new Date(Date.now() - 182 * 864e5).toISOString().slice(0, 10));
+  const [pv, setPv] = useState<CleanupPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ id: string | null; count: number } | null>(null);
+  const [undone, setUndone] = useState<number | null>(null);
+  useEffect(() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(before)) return;
+    let live = true;
+    setPv(null);
+    apiPost<CleanupPreview>('/api/cleanup/preview', { kind, id, before })
+      .then((r) => live && setPv(r))
+      .catch((e: Error) => live && store.toast(e.message));
+    return () => {
+      live = false;
+    };
+  }, [before]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = await apiPost<{ id: string | null; count: number }>('/api/cleanup', { kind, id, before });
+      setDone(r);
+      await store.resync();
+    } catch (e) {
+      store.toast((e as Error).message);
+    }
+    setBusy(false);
+  };
+  const undo = async () => {
+    if (!done?.id) return;
+    setBusy(true);
+    try {
+      const r = await apiPost<{ restored: number }>(`/api/cleanup/${done.id}/undo`);
+      setUndone(r.restored);
+      await store.resync();
+    } catch (e) {
+      store.toast((e as Error).message);
+    }
+    setBusy(false);
+  };
+
+  if (done) {
+    return (
+      <Modal
+        title={undone !== null ? 'Clean-up undone' : `${done.count} ${done.count === 1 ? 'task' : 'tasks'} marked done`}
+        sub={undone !== null ? `${undone} ${undone === 1 ? 'task is' : 'tasks are'} open again.` : `Old open work in ${name} is closed. Changed your mind? Undo puts every task back as it was, unless someone has changed it since.`}
+        onClose={onClose}
+        footer={
+          <>
+            {undone === null && done.id && <button className="btn btn--quiet" disabled={busy} onClick={() => void undo()}>{busy ? 'Undoing…' : 'Undo'}</button>}
+            <button className="btn btn--primary" autoFocus onClick={onClose}>Close</button>
+          </>
+        }
+      >
+        <></>
+      </Modal>
+    );
+  }
+  return (
+    <Modal
+      title="Close old open tasks"
+      sub={`Mark open tasks in ${name} as done, when their due date (or created date, if they have none) is before the date you pick.`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn--quiet" onClick={onClose}>Cancel</button>
+          <button className="btn btn--primary" disabled={busy || !pv?.count} onClick={() => void run()}>
+            {busy ? 'Marking done…' : pv ? `Mark ${pv.count} ${pv.count === 1 ? 'task' : 'tasks'} done` : 'Mark done'}
+          </button>
+        </>
+      }
+    >
+      <label className="fld">
+        <span>Before</span>
+        <input type="date" value={before} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setBefore(e.target.value)} />
+      </label>
+      <div className="cleanup-pv" aria-live="polite">
+        {!pv ? (
+          <span className="muted">Counting…</span>
+        ) : pv.count === 0 ? (
+          <span className="muted">No open tasks here from before {fmtDay(before)}.</span>
+        ) : (
+          <>
+            <b>{pv.count} open {pv.count === 1 ? 'task' : 'tasks'}</b>
+            <span>
+              From {fmtDay(pv.oldest!)} to {fmtDay(pv.newest!)}. {pv.subtasks} {pv.subtasks === 1 ? 'is a subtask' : 'are subtasks'}, {pv.assigned} {pv.assigned === 1 ? 'has' : 'have'} someone assigned.
+            </span>
+          </>
+        )}
+      </div>
+      <ul className="cleanup-notes">
+        <li>Nobody is notified.</li>
+        <li>Each task is dated to its own due or created date, so this week's numbers stay as they are.</li>
+        <li>You can undo it afterwards.</li>
+      </ul>
     </Modal>
   );
 }

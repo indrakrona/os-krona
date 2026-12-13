@@ -75,6 +75,7 @@ export function TopShell({ route, title, actions, children }: { route: Route; ti
 
 export function LocationView({ route }: { route: Route }) {
   const s = useStore();
+  const isAdmin = ['owner', 'admin'].includes(s.members.find((m) => m.id === s.meId)?.role ?? '') && !s.previewAs;
   const open = useDialog((d) => d.open);
   const sc = useScope(route);
   const more = usePopover();
@@ -204,6 +205,7 @@ export function LocationView({ route }: { route: Route }) {
           {SERVER && <MenuItem onClick={() => { open({ type: 'share', kind, id: (route as { id: string }).id }); more.close(); }}>Share and access</MenuItem>}
           <MenuItem onClick={() => { open({ type: 'statuses', kind, id: (route as { id: string }).id }); more.close(); }}>Edit statuses</MenuItem>
           {route.kind === 'list' && <MenuItem onClick={() => { open({ type: 'field', listId: route.id }); more.close(); }}>Add custom field</MenuItem>}
+          {SERVER && isAdmin && <MenuItem onClick={() => { open({ type: 'cleanup', kind, id: (route as { id: string }).id, name: title ?? '' }); more.close(); }}>Close old open tasks…</MenuItem>}
           <div className="sep" />
           <MenuItem danger onClick={() => { open({ type: 'delete', kind, id: (route as { id: string }).id, name: title ?? '' }); more.close(); }}>Delete {kind}</MenuItem>
         </Popover>

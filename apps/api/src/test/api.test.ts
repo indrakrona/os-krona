@@ -1071,3 +1071,44 @@ test('fast loading: light start-up, older finished tasks on demand, changes-only
   const res = await fetch(base + '/api/bootstrap', { headers: { cookie: owner.cookie, 'accept-encoding': 'gzip' } });
   assert.equal(res.headers.get('content-encoding'), 'gzip');
 });
+
+test('clean-up: close old open tasks quietly, dated to their own dates, with undo', async () => {
+  const sp = (await owner.post('/api/spaces', { name: 'Old clients', color: '#16171D' })).body;
+  const f = (await owner.post('/api/folders', { folder: { spaceId: sp.id, name: 'Past' }, lists: [{ name: 'Jobs' }] })).body;
+  const listId = (await owner.get('/api/bootstrap')).body.lists.find((l: { spaceId: string }) => l.spaceId === sp.id).id;
+  void f;
+  const mk = async (name: string, dueDate: string | null, extra: Record<string, unknown> = {}) => (await owner.post('/api/tasks', { listId, name, dueDate, assignees: [ids.member], ...extra })).body;
+  const a = await mk('Banner 2022', '2022-03-10');
+  const b2 = await mk('Report 2023', '2023-08-01');
+  const sub = await owner.post('/api/tasks', { listId, parentId: a.id, name: 'Sub 2022', dueDate: '2022-03-09' });
+  const recent = await mk('Still current', '2030-01-01');
+  const noticesBefore = (await member.get('/api/bootstrap')).body.notices.length;
+
+  assert.equal((await guest.post('/api/cleanup/preview', { kind: 'space', id: sp.id, before: '2026-06-01' })).status, 403, 'owners and admins only');
+  const pv = (await owner.post('/api/cleanup/preview', { kind: 'space', id: sp.id, before: '2026-06-01' })).body;
+  assert.equal(pv.count, 3);
+  assert.equal(pv.subtasks, 1);
+  assert.equal(pv.oldest, '2022-03-09');
+
+  const run = (await owner.post('/api/cleanup', { kind: 'space', id: sp.id, before: '2026-06-01' })).body;
+  assert.equal(run.count, 3);
+  const ta = (await owner.get(`/api/tasks/${a.id}`)).body;
+  const tr = (await owner.get(`/api/tasks/${recent.id}`)).body;
+  const sts = (await owner.get('/api/bootstrap')).body.spaces.find((s: { id: string }) => s.id === sp.id).statuses;
+  const group = (sid: string) => sts.find((s: { id: string }) => s.id === sid).group;
+  assert.ok(['done', 'closed'].includes(group(ta.statusId)));
+  assert.equal(group(tr.statusId), 'notstarted', 'newer tasks are left alone');
+  assert.ok(ta.activity.at(-1).text.startsWith('marked done in a clean-up'));
+  assert.equal((await member.get('/api/bootstrap')).body.notices.length, noticesBefore, 'nobody is notified');
+  const dash = (await owner.get('/api/dashboard/me')).body;
+  void dash;
+
+  // Someone reopens one task; undo restores the others and leaves that one as it is.
+  await owner.patch(`/api/tasks/${b2.id}`, { statusId: sts.find((s: { group: string }) => s.group === 'active').id });
+  const und = (await owner.post(`/api/cleanup/${run.id}/undo`)).body;
+  assert.deepEqual(und, { restored: 2, of: 3 });
+  assert.equal(group((await owner.get(`/api/tasks/${a.id}`)).body.statusId), 'notstarted');
+  assert.equal(group((await owner.get(`/api/tasks/${sub.body.id}`)).body.statusId), 'notstarted');
+  assert.equal((await owner.post(`/api/cleanup/${run.id}/undo`)).status, 400, 'once only');
+  assert.equal((await owner.get('/api/cleanup')).body[0].undoneAt !== null, true);
+});
