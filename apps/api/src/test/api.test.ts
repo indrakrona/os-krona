@@ -305,7 +305,9 @@ test('ClickUp import brings spaces, statuses, fields, tasks, subtasks and commen
   assert.equal(parent.dueDate, '2026-12-20');
   assert.equal(parent.fields[list.fields[0].id], list.fields[0].options[1].id, 'dropdown value maps to the right option');
   assert.equal(parent.checklist.length, 2);
-  assert.equal(parent.comments[0].body, 'Client wants a faster cut');
+  assert.equal(parent.partial, true, 'start-up tasks are light');
+  assert.equal(parent.commentCount, 1);
+  assert.equal((await owner.get(`/api/tasks/${parent.id}`)).body.comments[0].body, 'Client wants a faster cut');
   assert.equal(b.members.find((m: { email: string }) => m.email === 'dimas@krona.co.id').status, 'invited');
 
   const again = await run();
@@ -381,7 +383,7 @@ test('merge moves assignments, comments and access to the person who stays', asy
   const task = b.tasks.find((x: { id: string }) => x.id === t.body.id);
   assert.deepEqual(task.assignees, [ids.member]);
   assert.ok(task.watchers.includes(ids.member) && !task.watchers.includes(dup));
-  assert.equal(task.comments[0].authorId, ids.member);
+  assert.equal((await owner.get(`/api/tasks/${task.id}`)).body.comments[0].authorId, ids.member);
   assert.ok(!b.members.some((m: { id: string }) => m.id === dup), 'the merged record is gone from the list');
   assert.deepEqual(b.grants.filter((g: { locationId: string }) => g.locationId === ids.todo).map((g: { memberId: string; level: string }) => `${g.memberId}:${g.level}`), [`${ids.member}:edit`], 'the higher access wins');
   assert.equal((await dupClient.get('/api/bootstrap')).status, 401);
@@ -450,7 +452,7 @@ test('attachments: upload, download, and only people with access can get them', 
   const up = await owner.upload(`/api/tasks/${t.id}/attachments`, 'Brief Hanwa.pdf', 'hello pdf');
   assert.equal(up.status, 201, JSON.stringify(up.body));
   ids.file = up.body.id;
-  const task = (await owner.get('/api/bootstrap')).body.tasks.find((x: { id: string }) => x.id === t.id);
+  const task = (await owner.get(`/api/tasks/${t.id}`)).body;
   assert.equal(task.attachments[0].name, 'Brief Hanwa.pdf');
   assert.equal(task.attachments[0].inDrive, false);
   assert.ok(task.activity.some((a: { text: string }) => a.text === 'attached Brief Hanwa.pdf'));
@@ -470,12 +472,12 @@ test('comments can carry files: drafts stay hidden until the comment is sent', a
   const up = await fetch(`${base}/api/tasks/${t}/attachments`, { method: 'POST', headers: { cookie: owner.cookie }, body: fd });
   const draft = (await up.json()) as { id: string; name: string };
   assert.equal(up.status, 201);
-  let task = (await owner.get('/api/bootstrap')).body.tasks.find((x: { id: string }) => x.id === t);
+  let task = (await owner.get(`/api/tasks/${t}`)).body;
   assert.ok(!task.attachments.some((a: { id: string }) => a.id === draft.id), 'a draft is not a task file yet');
   assert.equal((await member.post(`/api/tasks/${t}/comments`, { body: '', attachmentIds: [draft.id] })).status, 400, 'only the uploader can send their draft');
   const c = await owner.post(`/api/tasks/${t}/comments`, { body: '', attachmentIds: [draft.id] });
   assert.equal(c.status, 201, JSON.stringify(c.body));
-  task = (await owner.get('/api/bootstrap')).body.tasks.find((x: { id: string }) => x.id === t);
+  task = (await owner.get(`/api/tasks/${t}`)).body;
   const cm = task.comments[task.comments.length - 1];
   assert.equal(cm.body, '', 'a comment can be just files');
   assert.equal(task.attachments.find((a: { id: string }) => a.id === draft.id).commentId, cm.id);
@@ -618,7 +620,7 @@ test('dependencies: tasks can wait on others, without loops', async () => {
   assert.match(r.body.message, /loop/);
   assert.equal((await owner.patch(`/api/tasks/${a.id}`, { waitingOn: [a.id] })).status, 400);
   assert.equal((await owner.patch(`/api/tasks/${a.id}`, { waitingOn: ['t-nope'] })).status, 400);
-  const edit = (await owner.get('/api/bootstrap')).body.tasks.find((t: { id: string }) => t.id === c.id);
+  const edit = (await owner.get(`/api/tasks/${c.id}`)).body;
   assert.deepEqual(edit.waitingOn, [a.id]);
   assert.ok(edit.activity.some((x: { text: string }) => /now waits on KR-\d+ Shoot/.test(x.text)));
   assert.equal((await owner.patch(`/api/tasks/${c.id}`, { waitingOn: [] })).status, 200);
@@ -644,7 +646,7 @@ test('moving a task later pushes the tasks waiting on it, down the chain', async
   assert.deepEqual([t.get(deliver)!.startDate, t.get(deliver)!.dueDate], ['2027-02-11', '2027-02-11'], 'and the next one in the chain');
   assert.equal(t.get(loose)!.startDate, '2027-02-02', 'unrelated tasks stay');
   assert.equal(t.get(far)!.startDate, '2027-03-01', 'tasks with room to spare stay');
-  assert.ok(t.get(edit)!.activity.some((a) => /moved it 2 days later, because KR-\d+ it waits on moved/.test(a.text)));
+  assert.ok((await owner.get(`/api/tasks/${edit}`)).body.activity.some((a: { text: string }) => /moved it 2 days later, because KR-\d+ it waits on moved/.test(a.text)));
 
   await owner.patch(`/api/tasks/${shoot}`, { dueDate: '2027-02-02' });
   t = await get();
@@ -666,7 +668,7 @@ test('time tracking: one running timer each, manual entries, totals on the task'
   assert.equal((await owner.get('/api/bootstrap')).body.timer, null);
   assert.equal((await owner.post(`/api/tasks/${a.id}/time`, { minutes: 90, date: '2026-12-01', note: 'Shoot prep' })).status, 201);
   assert.equal((await owner.post(`/api/tasks/${a.id}/time`, { minutes: 0 })).status, 400);
-  const task = (await owner.get('/api/bootstrap')).body.tasks.find((t: { id: string }) => t.id === a.id);
+  const task = (await owner.get(`/api/tasks/${a.id}`)).body;
   assert.ok(task.timeSpent >= 91);
   const manual = (await owner.get(`/api/tasks/${a.id}/time`)).body.find((e: { note: string }) => e.note === 'Shoot prep');
   const acc = (await owner.post('/api/members/accounts', { name: 'Tari', email: 'tari@krona.co.id', role: 'member', password: 'tari password 123' })).body;
@@ -989,7 +991,8 @@ test('Claude connector: OAuth sign-in with PKCE, then MCP tools act as that pers
   assert.ok((await call(tok.access_token, 'update_task', { task: ref, status: 'no such status' })).error);
   assert.equal((await call(tok.access_token, 'add_comment', { task: ref, text: 'Posted from Claude' })).error, false);
   assert.equal((await call(tok.access_token, 'log_time', { task: ref, minutes: 30 })).error, false);
-  const after = (await member.get('/api/bootstrap')).body.tasks.find((x: { key: number }) => `KR-${x.key}` === ref);
+  const afterId = (await member.get('/api/bootstrap')).body.tasks.find((x: { key: number }) => `KR-${x.key}` === ref).id;
+  const after = (await member.get(`/api/tasks/${afterId}`)).body;
   assert.equal(after.comments.at(-1).body, 'Posted from Claude');
   assert.equal(after.timeSpent, 30);
   assert.ok((await call(tok.access_token, 'my_work')).data.today);
@@ -1009,4 +1012,62 @@ test('Claude connector: OAuth sign-in with PKCE, then MCP tools act as that pers
 
   // A removed person's token stops working at once.
   // (Covered by memberForAccess requiring an active member.)
+});
+
+test('fast loading: light start-up, older finished tasks on demand, changes-only reloads, search, compression', async () => {
+  const b0 = (await owner.get('/api/bootstrap')).body;
+  assert.ok(b0.serverTime && b0.scope === 'start');
+  const list = b0.lists[0];
+  const doneId = list.statuses?.find((s: { group: string }) => s.group === 'done')?.id ?? b0.spaces.find((s: { id: string }) => s.id === list.spaceId).statuses.find((s: { group: string }) => s.group === 'done').id;
+  // An old finished task and a recent one.
+  const old = (await owner.post('/api/tasks', { listId: list.id, name: 'Finished long ago', description: 'Old brief text' })).body;
+  const fresh = (await owner.post('/api/tasks', { listId: list.id, name: 'Finished this week' })).body;
+  await owner.patch(`/api/tasks/${old.id}`, { statusId: doneId });
+  await owner.patch(`/api/tasks/${fresh.id}`, { statusId: doneId });
+  const { schema } = await import('../db');
+  const { eq } = await import('drizzle-orm');
+  const db = (app.get(ImportService) as unknown as { db: any }).db;
+  await db.update(schema.tasks).set({ closedAt: new Date(Date.now() - 200 * 864e5).toISOString() }).where(eq(schema.tasks.id, old.id));
+
+  const start = (await owner.get('/api/bootstrap')).body;
+  const ids = new Set(start.tasks.map((t: { id: string }) => t.id));
+  assert.ok(!ids.has(old.id), 'finished more than 90 days ago: not in the start-up load');
+  assert.ok(ids.has(fresh.id), 'recently finished: included');
+  const light = start.tasks.find((t: { id: string }) => t.id === fresh.id);
+  assert.equal(light.partial, true);
+  assert.deepEqual(light.comments, []);
+  assert.equal(light.description, '');
+
+  // Opening the list brings the older ones; a task opens in full.
+  const older = (await owner.get(`/api/tasks/older?lists=${list.id}`)).body;
+  assert.ok(older.some((t: { id: string }) => t.id === old.id));
+  assert.ok(!older.some((t: { id: string }) => t.id === fresh.id), 'recent ones are not sent twice');
+  const full = (await owner.get(`/api/tasks/${old.id}`)).body;
+  assert.equal(full.description, 'Old brief text');
+  assert.ok(!full.partial);
+  assert.equal((await guest.get(`/api/tasks/${old.id}`)).status, 404, 'only for people who can open it');
+
+  // Search reaches tasks that are not loaded, by name, description or KR number.
+  assert.ok((await owner.get('/api/tasks/search?q=brief%20text')).body.some((t: { id: string }) => t.id === old.id));
+  assert.ok((await owner.get(`/api/tasks/search?q=KR-${old.key}`)).body.some((t: { id: string }) => t.id === old.id));
+  assert.equal((await guest.get('/api/tasks/search?q=brief%20text')).body.length, 0);
+
+  // Changes since a time: edits, comments and deletions, nothing else.
+  const since = start.serverTime;
+  await new Promise((r) => setTimeout(r, 30));
+  const quiet = (await owner.get(`/api/bootstrap?since=${encodeURIComponent(new Date().toISOString())}`)).body;
+  assert.equal(quiet.scope, 'since');
+  assert.equal(quiet.tasks.length, 0, 'nothing changed: no tasks sent');
+  await owner.post(`/api/tasks/${fresh.id}/comments`, { body: 'Checked' });
+  await owner.del(`/api/tasks/${old.id}`);
+  const delta = (await owner.get(`/api/bootstrap?since=${encodeURIComponent(since)}`)).body;
+  const changed = delta.tasks.find((t: { id: string }) => t.id === fresh.id);
+  assert.ok(changed, 'a new comment counts as a change');
+  assert.equal(changed.commentCount, 1);
+  assert.ok(delta.removedTaskIds.includes(old.id), 'deleted tasks are reported');
+  assert.ok(delta.tasks.length < start.tasks.length);
+
+  // Responses are compressed.
+  const res = await fetch(base + '/api/bootstrap', { headers: { cookie: owner.cookie, 'accept-encoding': 'gzip' } });
+  assert.equal(res.headers.get('content-encoding'), 'gzip');
 });

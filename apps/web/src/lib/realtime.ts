@@ -10,9 +10,12 @@ export function connectRealtime() {
   if (socket) return;
   socket = io({ path: '/socket.io', transports: ['websocket', 'polling'] });
   const st = () => useStore.getState();
+  let first = true;
   socket.on('connect', () => {
     st().setOnline(true);
-    void st().resync();
+    // The app has just loaded everything; only a reconnect needs to catch up (on what changed meanwhile).
+    if (first) first = false;
+    else void st().resync();
   });
   socket.on('disconnect', () => st().setOnline(false));
   socket.on('auth:required', () => location.reload());

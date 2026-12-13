@@ -1,10 +1,22 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gt, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { schema, type DB } from '../db';
 import { DB_TOKEN, config, type FolderRow, type ListRow, type MemberRow, type SpaceRow, type TaskRow } from './base';
 import { AccessService, type Ctx } from './access.service';
 import type { Task } from '../domain/types';
-import type { Level } from '../domain/logic';
+import { statusesForList, type Level } from '../domain/logic';
+
+/** Finished tasks older than this are left out of the start-up load; they load per list, by search or by link. */
+export const RECENT_DAYS = 90;
+
+/** What bootstrap sends: the light start-up set, only what changed since a time, or every visible task (for Claude). */
+export type BootMode = { kind: 'start' } | { kind: 'since'; since: string } | { kind: 'all' };
+
+/** A task row without its description: the light form used for lists and boards. */
+type LightRow = Omit<TaskRow, 'description'> & { description?: string };
+const { description: _d, ...lightCols } = getTableColumns(schema.tasks);
+void _d;
+const chunks = <T,>(a: T[], n = 5000) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 
 export const toMember = (m: MemberRow) => ({ id: m.id, name: m.name, initials: m.initials, color: m.color, role: m.role, email: m.email, status: m.status, title: m.title, invitedAt: m.invitedAt, lastActiveAt: m.lastActiveAt });
 export const toSpace = (s: SpaceRow) => ({ id: s.id, name: s.name, color: s.color, statuses: s.statuses, isPrivate: s.isPrivate, position: s.position });
@@ -18,15 +30,23 @@ export class DataService {
     private access: AccessService,
   ) {}
 
-  async tasksWithDetail(rows: TaskRow[]): Promise<Task[]> {
+  /**
+   * Tasks in the shape the web app uses. Light tasks leave out comments, history and (unless the row has it)
+   * the description, carry a comment count, and are marked partial: the app loads the rest when a task is opened.
+   */
+  async tasksWithDetail(rows: LightRow[], opts: { light?: boolean } = {}): Promise<Task[]> {
     if (!rows.length) return [];
     const ids = rows.map((r) => r.id);
-    const [cs, as, files, times] = await Promise.all([
-      this.db.select().from(schema.comments).where(inArray(schema.comments.taskId, ids)).orderBy(asc(schema.comments.createdAt)),
-      this.db.select().from(schema.activity).where(inArray(schema.activity.taskId, ids)).orderBy(asc(schema.activity.at)),
-      this.db.select().from(schema.attachments).where(and(inArray(schema.attachments.taskId, ids), isNull(schema.attachments.deletedAt), eq(schema.attachments.draft, false))).orderBy(asc(schema.attachments.createdAt)),
-      this.db.select({ taskId: schema.timeEntries.taskId, minutes: schema.timeEntries.minutes }).from(schema.timeEntries).where(inArray(schema.timeEntries.taskId, ids)),
+    const light = !!opts.light;
+    const each = async <T,>(q: (part: string[]) => Promise<T[]>) => (await Promise.all(chunks(ids).map(q))).flat();
+    const [cs, as, counts, files, times] = await Promise.all([
+      light ? [] : each((part) => this.db.select().from(schema.comments).where(inArray(schema.comments.taskId, part)).orderBy(asc(schema.comments.createdAt))),
+      light ? [] : each((part) => this.db.select().from(schema.activity).where(inArray(schema.activity.taskId, part)).orderBy(asc(schema.activity.at))),
+      light ? each((part) => this.db.select({ taskId: schema.comments.taskId, n: sql<number>`count(*)::int` }).from(schema.comments).where(inArray(schema.comments.taskId, part)).groupBy(schema.comments.taskId)) : [],
+      each((part) => this.db.select().from(schema.attachments).where(and(inArray(schema.attachments.taskId, part), isNull(schema.attachments.deletedAt), eq(schema.attachments.draft, false))).orderBy(asc(schema.attachments.createdAt))),
+      each((part) => this.db.select({ taskId: schema.timeEntries.taskId, minutes: schema.timeEntries.minutes }).from(schema.timeEntries).where(inArray(schema.timeEntries.taskId, part))),
     ]);
+    const commentCount = new Map(counts.map((c) => [c.taskId, Number(c.n)]));
     const spent = new Map<string, number>();
     for (const r of times) spent.set(r.taskId, (spent.get(r.taskId) ?? 0) + r.minutes);
     const inDrive = files.length
@@ -53,7 +73,7 @@ export class DataService {
       listId: r.listId,
       parentId: r.parentId,
       name: r.name,
-      description: r.description,
+      description: r.description ?? '',
       statusId: r.statusId,
       assignees: r.assignees,
       watchers: r.watchers,
@@ -72,6 +92,7 @@ export class DataService {
       position: r.position,
       createdAt: r.createdAt,
       createdBy: r.createdBy,
+      ...(light ? { partial: true, commentCount: commentCount.get(r.id) ?? 0 } : {}),
     }));
   }
 
@@ -104,15 +125,48 @@ export class DataService {
   }
 
   /** Everything this person may see, in the shape the web app's store uses. */
-  async bootstrap(me: MemberRow) {
+  async bootstrap(me: MemberRow, mode: BootMode = { kind: 'start' }) {
+    // Changes that land while this runs are picked up by the next "since" call.
+    const serverTime = new Date(Date.now() - 5000).toISOString();
     const ctx = await this.access.load(me);
     const ws = me.workspaceId;
     const visibleLists = ctx.lists.filter((l) => this.access.level(ctx, 'list', l.id));
     const listIds = visibleLists.map((l) => l.id);
     const [workspace] = await this.db.select().from(schema.workspaces).where(eq(schema.workspaces.id, ws));
     const memberRows = await this.db.select().from(schema.members).where(eq(schema.members.workspaceId, ws)).orderBy(asc(schema.members.createdAt));
-    const taskRows = listIds.length ? await this.db.select().from(schema.tasks).where(and(inArray(schema.tasks.listId, listIds), isNull(schema.tasks.deletedAt))) : [];
-    const noticeRows = await this.db.select().from(schema.notices).where(eq(schema.notices.memberId, me.id)).orderBy(desc(schema.notices.at)).limit(200);
+    let tasks: Task[] = [];
+    let removedTaskIds: string[] | undefined;
+    if (listIds.length && mode.kind === 'all') {
+      const rows = await this.db.select().from(schema.tasks).where(and(inArray(schema.tasks.listId, listIds), isNull(schema.tasks.deletedAt)));
+      tasks = await this.tasksWithDetail(rows, { light: true });
+    } else if (listIds.length && mode.kind === 'since') {
+      const rows = await this.db.select(lightCols).from(schema.tasks).where(and(inArray(schema.tasks.listId, listIds), gt(schema.tasks.changedAt, mode.since)));
+      removedTaskIds = rows.filter((r) => r.deletedAt).map((r) => r.id);
+      tasks = await this.tasksWithDetail(rows.filter((r) => !r.deletedAt), { light: true });
+    } else if (listIds.length) {
+      const rows = await this.db.select(lightCols).from(schema.tasks).where(and(inArray(schema.tasks.listId, listIds), isNull(schema.tasks.deletedAt)));
+      const keep = new Set([...this.recent(ctx, rows).map((r) => r.id), ...(me.prefs?.tray ?? [])]);
+      const timer = await this.runningTimer(me.id);
+      if (timer) keep.add(timer.taskId);
+      // A subtask brings its parent, so it is never shown without it.
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const id of [...keep]) {
+        let p = byId.get(id)?.parentId;
+        while (p && !keep.has(p)) {
+          keep.add(p);
+          p = byId.get(p)?.parentId;
+        }
+      }
+      tasks = await this.tasksWithDetail(rows.filter((r) => keep.has(r.id)), { light: true });
+    }
+    const noticeRows = await this.db
+      .select({ n: schema.notices })
+      .from(schema.notices)
+      .innerJoin(schema.tasks, eq(schema.tasks.id, schema.notices.taskId))
+      .where(and(eq(schema.notices.memberId, me.id), listIds.length ? inArray(schema.tasks.listId, listIds) : sql`false`, isNull(schema.tasks.deletedAt)))
+      .orderBy(desc(schema.notices.at))
+      .limit(200)
+      .then((r) => r.map((x) => x.n));
     const levels = this.levels(ctx);
     const admin = me.role === 'owner' || me.role === 'admin';
     const allGrants = await this.db.select().from(schema.grants).where(eq(schema.grants.workspaceId, ws));
@@ -128,11 +182,70 @@ export class DataService {
       spaces: ctx.spaces.filter((s) => this.access.visible(ctx, 'space', s.id)).map(toSpace),
       folders: ctx.folders.filter((f) => this.access.visible(ctx, 'folder', f.id)).map(toFolder),
       lists: visibleLists.map(toList),
-      tasks: await this.tasksWithDetail(taskRows),
-      notices: noticeRows.filter((n) => taskRows.some((t) => t.id === n.taskId)).map((n) => ({ id: n.id, taskId: n.taskId, actorId: n.actorId, text: n.text, at: n.at, read: n.read })),
+      tasks,
+      notices: noticeRows.map((n) => ({ id: n.id, taskId: n.taskId, actorId: n.actorId, text: n.text, at: n.at, read: n.read })),
       levels,
       grants: allGrants.filter((g) => admin || levels[g.locationId] === 'full').map((g) => ({ locationType: g.locationType, locationId: g.locationId, memberId: g.memberId, principal: g.principal, level: g.level })),
       nextKey: workspace.nextKey,
+      serverTime,
+      scope: mode.kind,
+      ...(removedTaskIds ? { removedTaskIds } : {}),
     };
+  }
+
+  /** Open tasks, and finished ones closed in the last RECENT_DAYS days. */
+  private recent<R extends LightRow>(ctx: Ctx, rows: R[]) {
+    const cutoff = new Date(Date.now() - RECENT_DAYS * 864e5).toISOString();
+    const done = this.doneTest(ctx);
+    return rows.filter((r) => !done(r) || (r.closedAt ?? r.statusChangedAt ?? r.updatedAt) >= cutoff);
+  }
+
+  private doneTest(ctx: Ctx) {
+    const cache = new Map<string, Set<string>>();
+    return (r: { listId: string; statusId: string }) => {
+      if (!cache.has(r.listId)) cache.set(r.listId, new Set(statusesForList(ctx, r.listId).filter((s) => s.group === 'done' || s.group === 'closed').map((s) => s.id)));
+      return cache.get(r.listId)!.has(r.statusId);
+    };
+  }
+
+  /** Lists this person can open, out of the ones asked for. */
+  private async visibleOf(me: MemberRow, listIds?: string[]) {
+    const ctx = await this.access.load(me);
+    const visible = ctx.lists.filter((l) => this.access.level(ctx, 'list', l.id)).map((l) => l.id);
+    return { ctx, ids: listIds ? visible.filter((id) => listIds.includes(id)) : visible };
+  }
+
+  /** Finished tasks older than the start-up window, for the lists being looked at (or every task in them, with `all`). */
+  async olderTasks(me: MemberRow, listIds: string[], all = false) {
+    const { ctx, ids } = await this.visibleOf(me, listIds.slice(0, 1000));
+    if (!ids.length) return [];
+    const rows = (await Promise.all(chunks(ids, 500).map((part) => this.db.select(lightCols).from(schema.tasks).where(and(inArray(schema.tasks.listId, part), isNull(schema.tasks.deletedAt)))))).flat();
+    const recent = all ? new Set<string>() : new Set(this.recent(ctx, rows).map((r) => r.id));
+    return this.tasksWithDetail(rows.filter((r) => !recent.has(r.id)), { light: true });
+  }
+
+  /** Find tasks by name, description or KR number, among everything this person can open. */
+  async searchTasks(me: MemberRow, q: string) {
+    const text = q.trim().slice(0, 100);
+    if (text.length < 2) return [];
+    const { ids } = await this.visibleOf(me);
+    if (!ids.length) return [];
+    const key = text.match(/^(?:KR-?)?(\d+)$/i);
+    const like = `%${text.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+    const rows = await this.db
+      .select(lightCols)
+      .from(schema.tasks)
+      .where(and(inArray(schema.tasks.listId, ids), isNull(schema.tasks.deletedAt), or(ilike(schema.tasks.name, like), ilike(schema.tasks.description, like), key ? eq(schema.tasks.key, Number(key[1])) : sql`false`)))
+      .orderBy(desc(schema.tasks.updatedAt))
+      .limit(40);
+    return this.tasksWithDetail(rows, { light: true });
+  }
+
+  /** One task with everything, if this person can open it. */
+  async taskFor(me: MemberRow, id: string) {
+    const row = await this.taskRow(id);
+    if (!row || row.workspaceId !== me.workspaceId) return null;
+    const { ids } = await this.visibleOf(me, [row.listId]);
+    return ids.length ? this.task(id) : null;
   }
 }

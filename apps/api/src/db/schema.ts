@@ -207,8 +207,10 @@ export const tasks = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow(),
     deletedAt: ts('deleted_at'),
     externalId: text('external_id'),
+    /** Last time anything about the task changed (its row, comments, files, time). Clients fetch changes since then. */
+    changedAt: ts('changed_at').notNull().defaultNow(),
   },
-  (t) => ({ list: index('tasks_list').on(t.listId), parent: index('tasks_parent').on(t.parentId) }),
+  (t) => ({ list: index('tasks_list').on(t.listId), parent: index('tasks_parent').on(t.parentId), changed: index('tasks_ws_changed').on(t.workspaceId, t.changedAt) }),
 );
 
 export const comments = pgTable(

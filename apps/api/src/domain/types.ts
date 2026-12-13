@@ -124,6 +124,10 @@ export interface Task {
   timeSpent?: number;
   /** Repeat this task: a fresh copy is made for the next date. */
   repeat?: Repeat | null;
+  /** Loaded in light form: description, comments and history come when the task is opened. */
+  partial?: boolean;
+  /** Number of comments, sent with light tasks (whose comment list is empty). */
+  commentCount?: number;
   position: number;
   createdAt: string;
   createdBy: string;

@@ -159,7 +159,7 @@ function CardInner({ t, multi }: { t: Task; multi: boolean }) {
         {t.priority && <PriorityFlag p={t.priority} showLabel={false} />}
         {subs > 0 && <span className="meta"><GitBranch />{subs}</span>}
         {ck.length > 0 && <span className="meta"><CheckSquare />{ck.filter((c) => c.done).length}/{ck.length}</span>}
-        {t.comments.length > 0 && <span className="meta"><MessageSquare />{t.comments.length}</span>}
+        {(t.commentCount ?? t.comments.length) > 0 && <span className="meta"><MessageSquare />{t.comments.length || t.commentCount}</span>}
         {t.assignees.length > 0 && <AvatarStack ids={t.assignees} members={s.members} size="sm" />}
       </div>
     </>

@@ -83,8 +83,8 @@ export function ListView({ route, scope }: { route: Route; scope: Scope }) {
               {t.checklist.length > 0 && (
                 <span className="meta" title="Checklist"><CheckSquare />{ckDone}/{t.checklist.length}</span>
               )}
-              {t.comments.length > 0 && (
-                <span className="meta" title="Comments"><MessageSquare />{t.comments.length}</span>
+              {(t.commentCount ?? t.comments.length) > 0 && (
+                <span className="meta" title="Comments"><MessageSquare />{t.comments.length || t.commentCount}</span>
               )}
               {t.tags.slice(0, 2).map((tag) => (
                 <span key={tag} className="chip">{tag}</span>

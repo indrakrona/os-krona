@@ -124,8 +124,9 @@ export class WorkspaceController {
   ) {}
 
   @Get('bootstrap')
-  bootstrap(@Me() me: MemberRow) {
-    return this.data.bootstrap(me);
+  bootstrap(@Me() me: MemberRow, @Query('since') since?: string) {
+    const t = since && !Number.isNaN(Date.parse(since)) ? new Date(since).toISOString() : null;
+    return this.data.bootstrap(me, t ? { kind: 'since', since: t } : { kind: 'start' });
   }
 
   @Patch('me/prefs')
@@ -270,8 +271,18 @@ export class StructureController {
 
 @Controller('api/tasks')
 export class TasksController {
-  constructor(private t: TasksService) {}
+  constructor(
+    private t: TasksService,
+    private data: DataService,
+  ) {}
 
+  @Get('search') search(@Me() me: MemberRow, @Query('q') q: string) { return this.data.searchTasks(me, str(q, 100)); }
+  @Get('older') older(@Me() me: MemberRow, @Query('lists') lists: string, @Query('all') all?: string) { return this.data.olderTasks(me, str(lists, 60000).split(',').filter(Boolean), all === '1'); }
+  @Get(':id') async one(@Me() me: MemberRow, @Param('id') id: string) {
+    const t = await this.data.taskFor(me, str(id, 64));
+    if (!t) throw new NotFoundException('Task not found');
+    return t;
+  }
   @Post() create(@Me() me: MemberRow, @Body() b: B) { return this.t.create(me, b); }
   @Patch(':id') update(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.t.update(me, id, b); }
   @Post(':id/move') move(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.t.move(me, id, str(b.listId, 64)); }

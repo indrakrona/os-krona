@@ -59,6 +59,11 @@ export interface Bootstrap {
   nextKey: number;
   timer?: Timer | null;
   prefs?: Prefs;
+  /** Server time this data is current as of; ask for changes since then. */
+  serverTime?: string;
+  /** 'start': open and recent tasks; 'since': only tasks changed since the time asked for. */
+  scope?: 'start' | 'since' | 'all';
+  removedTaskIds?: string[];
 }
 
 interface Data {
@@ -154,6 +159,10 @@ interface Actions {
 
   /* server mode */
   loadBootstrap: (b: Bootstrap) => void;
+  /** Merge a "since" load: changed tasks in, removed ones out, structure replaced. */
+  applyChanges: (b: Bootstrap) => void;
+  /** Bring in tasks loaded on demand (older finished ones, search results, a full task). */
+  mergeTasks: (ts: Task[]) => void;
   resync: () => Promise<void>;
   upsertTask: (t: Task) => void;
   removeTasksLocal: (ids: string[]) => void;
@@ -241,6 +250,60 @@ const initialData = (): Data =>
 const drafts = new Set<string>();
 /** Edits still on their way to the server, per task. Server copies are applied only when none are pending. */
 const pending = new Map<string, number>();
+/** Server time of the last load; reconnects and nudges ask only for changes since then. */
+let syncedAt: string | null = null;
+/** Lists whose older finished tasks are already loaded. */
+const olderLoaded = new Set<string>();
+
+/** Load the finished tasks older than the start-up window for these lists (once per list). */
+export async function loadOlder(listIds: string[]) {
+  if (!SERVER || useStore.getState().previewAs) return;
+  const ids = listIds.filter((id) => !olderLoaded.has(id));
+  if (!ids.length) return;
+  ids.forEach((id) => olderLoaded.add(id));
+  try {
+    for (let i = 0; i < ids.length; i += 200) {
+      useStore.getState().mergeTasks(await apiGet<Task[]>(`/api/tasks/older?lists=${ids.slice(i, i + 200).join(',')}`));
+    }
+  } catch {
+    ids.forEach((id) => olderLoaded.delete(id));
+  }
+}
+
+/** Fetch one task in full (description, comments, history) and put it in the store. */
+export async function loadFullTask(id: string) {
+  if (!SERVER) return null;
+  const t = await apiGet<Task>(`/api/tasks/${encodeURIComponent(id)}`);
+  useStore.getState().mergeTasks([t]);
+  return t;
+}
+
+/** Fields that come straight from a load, apart from tasks. */
+function structureOf(b: Bootstrap, s: Store) {
+  const exists = (r: Route) =>
+    r.kind === 'list' ? b.lists.some((l) => l.id === r.id) : r.kind === 'folder' ? b.folders.some((l) => l.id === r.id) : r.kind === 'space' ? b.spaces.some((l) => l.id === r.id) : true;
+  return {
+    members: b.members,
+    spaces: b.spaces,
+    folders: b.folders,
+    lists: b.lists,
+    notices: b.notices,
+    nextKey: b.nextKey,
+    meId: b.me.id,
+    workspaceName: b.workspace.name,
+    profile: { notifyEmail: b.me.notifyEmail, notifyDigest: b.me.notifyDigest },
+    levels: b.levels,
+    grants: b.grants,
+    teams: b.teams ?? [],
+    mailOn: !!b.workspace.mail,
+    timer: b.timer ?? null,
+    memberAccess: b.workspace.memberAccess ?? 'open-full',
+    route: exists(s.route) ? s.route : ({ kind: 'home' } as Route),
+    favorites: b.prefs ? (b.prefs.favorites.length ? b.prefs.favorites : legacyFavorites(s.favorites, b)) : s.favorites,
+    spaceOrder: b.prefs ? b.prefs.spaceOrder : s.spaceOrder,
+    tray: b.prefs ? b.prefs.tray : s.tray,
+  };
+}
 
 function remote<T>(fn: () => Promise<T>, onOk?: (r: T) => void) {
   if (!SERVER) return;
@@ -569,35 +632,56 @@ export const useStore = create<Store>()(
         get().toast('Sample workspace restored');
       },
 
-      loadBootstrap: (b) =>
+      loadBootstrap: (b) => {
+        syncedAt = b.serverTime ?? null;
+        olderLoaded.clear();
         set((s) => {
-          const exists = (r: Route) =>
-            r.kind === 'list' ? b.lists.some((l) => l.id === r.id) : r.kind === 'folder' ? b.folders.some((l) => l.id === r.id) : r.kind === 'space' ? b.spaces.some((l) => l.id === r.id) : true;
-          // Keep drafts and in-flight tasks the server does not know yet.
-          const local = s.tasks.filter((t) => drafts.has(t.id) || (pending.has(t.id) && !b.tasks.some((x) => x.id === t.id)));
+          const visible = new Set(b.lists.map((l) => l.id));
+          // Keep drafts, in-flight tasks the server does not know yet, and the task that is open.
+          const local = s.tasks.filter(
+            (t) => !b.tasks.some((x) => x.id === t.id) && (drafts.has(t.id) || pending.has(t.id) || (t.id === s.openTaskId && visible.has(t.listId))),
+          );
           return {
-            members: b.members,
-            spaces: b.spaces,
-            folders: b.folders,
-            lists: b.lists,
+            ...structureOf(b, s),
             tasks: [...b.tasks.map((t) => (pending.has(t.id) ? s.tasks.find((x) => x.id === t.id) ?? t : t)), ...local],
-            notices: b.notices,
-            nextKey: b.nextKey,
-            meId: b.me.id,
-            workspaceName: b.workspace.name,
-            profile: { notifyEmail: b.me.notifyEmail, notifyDigest: b.me.notifyDigest },
-            levels: b.levels,
-            grants: b.grants,
-            teams: b.teams ?? [],
-            mailOn: !!b.workspace.mail,
-            timer: b.timer ?? null,
-            memberAccess: b.workspace.memberAccess ?? 'open-full',
-            route: exists(s.route) ? s.route : { kind: 'home' },
-            openTaskId: s.openTaskId && (b.tasks.some((t) => t.id === s.openTaskId) || drafts.has(s.openTaskId)) ? s.openTaskId : null,
-            favorites: b.prefs ? (b.prefs.favorites.length ? b.prefs.favorites : legacyFavorites(s.favorites, b)) : s.favorites,
-            spaceOrder: b.prefs ? b.prefs.spaceOrder : s.spaceOrder,
-            tray: b.prefs ? b.prefs.tray : s.tray,
+            openTaskId: s.openTaskId && (b.tasks.some((t) => t.id === s.openTaskId) || local.some((t) => t.id === s.openTaskId)) ? s.openTaskId : null,
           };
+        });
+      },
+      applyChanges: (b) => {
+        if (b.serverTime) syncedAt = b.serverTime;
+        const removed = new Set(b.removedTaskIds ?? []);
+        set((s) => {
+          const visible = new Set(b.lists.map((l) => l.id));
+          const changed = new Map(b.tasks.map((t) => [t.id, t]));
+          const tasks: Task[] = [];
+          for (const t of s.tasks) {
+            if (drafts.has(t.id) || pending.has(t.id)) {
+              tasks.push(t);
+              changed.delete(t.id);
+              continue;
+            }
+            if (removed.has(t.id) || !visible.has(t.listId)) continue;
+            const n = changed.get(t.id);
+            changed.delete(t.id);
+            tasks.push(n ?? t);
+          }
+          for (const t of changed.values()) tasks.push(t);
+          return { ...structureOf(b, s), tasks, openTaskId: s.openTaskId && tasks.some((t) => t.id === s.openTaskId) ? s.openTaskId : null };
+        });
+      },
+      mergeTasks: (incoming) =>
+        set((s) => {
+          if (!incoming.length) return {};
+          const byId = new Map(incoming.map((t) => [t.id, t]));
+          const tasks = s.tasks.map((t) => {
+            const n = byId.get(t.id);
+            if (!n) return t;
+            byId.delete(t.id);
+            // Never swap a full task for a light copy, or overwrite edits still on their way.
+            return pending.has(t.id) || (n.partial && !t.partial) ? t : n;
+          });
+          return { tasks: [...tasks, ...byId.values()] };
         }),
       startPreview: async (memberId) => {
         try {
@@ -619,7 +703,14 @@ export const useStore = create<Store>()(
         if (!SERVER) return;
         try {
           const p = get().previewAs;
-          get().loadBootstrap(await apiGet<Bootstrap>(p ? `/api/access/preview/${p}` : '/api/bootstrap'));
+          if (p || !syncedAt) return get().loadBootstrap(await apiGet<Bootstrap>(p ? `/api/access/preview/${p}` : '/api/bootstrap'));
+          // Only what changed since the last load; much smaller than everything.
+          const before = new Set(get().lists.map((l) => l.id));
+          const b = await apiGet<Bootstrap>(`/api/bootstrap?since=${encodeURIComponent(syncedAt)}`);
+          get().applyChanges(b);
+          // Lists that just became visible (new, or shared with this person): bring in their tasks.
+          const fresh = b.lists.filter((l) => !before.has(l.id)).map((l) => l.id);
+          if (fresh.length) get().mergeTasks(await apiGet<Task[]>(`/api/tasks/older?all=1&lists=${fresh.join(',')}`));
         } catch {
           /* offline: keep what we have */
         }

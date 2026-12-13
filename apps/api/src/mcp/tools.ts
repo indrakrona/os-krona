@@ -135,7 +135,7 @@ export function buildServer(me: MemberRow, s: Services) {
         'When you mention a task, link it with its url.',
     },
   );
-  const view = async () => new View(await s.data.bootstrap(me));
+  const view = async () => new View(await s.data.bootstrap(me, { kind: 'all' }));
   const run =
     <A>(fn: (a: A) => Promise<unknown>) =>
     async (a: A) => {
@@ -258,7 +258,9 @@ export function buildServer(me: MemberRow, s: Services) {
     { title: 'Get a task', description: 'Everything about one task: description, status, people, dates, subtasks, checklist, comments, time spent and its link.', inputSchema: { task: z.string().describe('KR-123 or the task id') }, annotations: RO },
     run(async (a: { task: string }) => {
       const v = await view();
-      return v.full(v.task(a.task));
+      const light = v.task(a.task);
+      const full = await s.data.taskFor(me, light.id);
+      return v.full(full ?? light);
     }),
   );
 

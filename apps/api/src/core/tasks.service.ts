@@ -108,6 +108,8 @@ export class TasksService {
   }
 
   async broadcast(taskId: string) {
+    // Comments, files and time change the task without touching its row: mark it changed for "since" loads.
+    await this.db.update(schema.tasks).set({ changedAt: sql`now()` }).where(eq(schema.tasks.id, taskId));
     const t = await this.data.task(taskId);
     if (t) await this.rt.emitForList((await this.data.taskRow(taskId))!.workspaceId, t.listId, 'task:upsert', t);
     return t;

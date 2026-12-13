@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Folder, Hash, Search, Layers } from 'lucide-react';
 import { useStore } from '../store';
-import type { Route } from '../types';
+import type { Route, Task } from '../types';
+import { get as apiGet, SERVER } from '../lib/api';
 import { isClosedish, statusOf } from '../lib/view';
 import { cx } from '../lib/util';
 
@@ -14,6 +15,22 @@ export function SearchPalette() {
   const [hi, setHi] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const close = () => s.setSearchOpen(false);
+  // Older finished tasks are not loaded up front, so the server searches everything you can open.
+  const [found, setFound] = useState<Task[]>([]);
+  useEffect(() => {
+    const query = q.trim();
+    if (!SERVER || query.length < 2) return setFound([]);
+    let live = true;
+    const h = setTimeout(() => {
+      apiGet<Task[]>(`/api/tasks/search?q=${encodeURIComponent(query)}`)
+        .then((r) => live && setFound(r))
+        .catch(() => undefined);
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(h);
+    };
+  }, [q]);
 
   const items = useMemo(() => {
     const query = q.trim().toLowerCase();
@@ -39,7 +56,11 @@ export function SearchPalette() {
       label: t.name || 'Untitled task',
       path: `KR-${t.key} · ${pathOfList(t.listId)}`,
       color: statusOf(s, t).color,
-      run: () => { s.openTask(t.id); close(); },
+      run: () => {
+        if (!s.tasks.some((x) => x.id === t.id)) s.mergeTasks([t]);
+        s.openTask(t.id);
+        close();
+      },
     });
 
     if (!query) {
@@ -50,16 +71,15 @@ export function SearchPalette() {
         { title: 'Go to', items: [{ id: 'everything', kind: 'place' as const, label: 'Everything', path: 'All tasks', icon: <Layers className="ic" />, run: go({ kind: 'everything' }) }, ...favs] },
       ];
     }
-    const tasks = s.tasks
-      .filter((t) => t.name.toLowerCase().includes(query) || `kr-${t.key}`.includes(query) || String(t.key).includes(query) || t.tags.some((x) => x.toLowerCase().includes(query)))
-      .slice(0, 8)
-      .map(taskItem);
+    const local = s.tasks.filter((t) => t.name.toLowerCase().includes(query) || `kr-${t.key}`.includes(query) || String(t.key).includes(query) || t.tags.some((x) => x.toLowerCase().includes(query)));
+    const seen = new Set(local.map((t) => t.id));
+    const tasks = [...local, ...found.filter((t) => !seen.has(t.id))].slice(0, 10).map(taskItem);
     const pl = places.filter((p) => p.label.toLowerCase().includes(query)).slice(0, 6);
     return [
       { title: 'Tasks', items: tasks },
       { title: 'Spaces, folders and lists', items: pl },
     ].filter((g) => g.items.length);
-  }, [q, s.tasks, s.lists, s.folders, s.spaces, s.favorites]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q, found, s.tasks, s.lists, s.folders, s.spaces, s.favorites]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const flat = items.flatMap((g) => g.items);
   useEffect(() => setHi(0), [q]);

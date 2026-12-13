@@ -791,7 +791,6 @@ function MergeModal({ from, into: initial, onClose, onDone }: { from: string; in
   const [busy, setBusy] = useState(false);
   const target = s.members.find((m) => m.id === into);
   const assigned = s.tasks.filter((t) => t.assignees.includes(from)).length;
-  const commented = s.tasks.reduce((n, t) => n + (t.comments ?? []).filter((c) => c.authorId === from).length, 0);
   if (!src) return null;
   const run = async () => {
     setBusy(true);
@@ -824,8 +823,8 @@ function MergeModal({ from, into: initial, onClose, onDone }: { from: string; in
         </select>
       </label>
       <ul className="merge-list">
-        <li><b>{assigned}</b> assigned {assigned === 1 ? 'task moves' : 'tasks move'}{target ? ` to ${target.name}` : ''}</li>
-        <li><b>{commented}</b> {commented === 1 ? 'comment' : 'comments'}, plus tasks they created, watching and notifications</li>
+        <li><b>{assigned}</b> assigned {assigned === 1 ? 'task moves' : 'tasks move'}{target ? ` to ${target.name}` : ''}, counting open and recent work</li>
+        <li>All their comments, plus tasks they created, watching and notifications</li>
         <li>Their access and teams. Where both have access, the higher level stays.</li>
         <li>{src.name} is then deactivated and leaves the list. A new ClickUp import maps to the person who stays.</li>
       </ul>

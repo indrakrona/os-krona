@@ -5,6 +5,7 @@ import { Module, type DynamicModule } from '@nestjs/common';
 import { APP_GUARD, NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
+import compression from 'compression';
 import express from 'express';
 import { createDb, type DB } from './db';
 import { DB_TOKEN } from './core/base';
@@ -67,6 +68,8 @@ class AppModule {
 export async function createApp(opts: { databaseUrl?: string; logger?: boolean } = {}) {
   const { db, close } = await createDb(opts.databaseUrl);
   const app = await NestFactory.create<NestExpressApplication>(AppModule.with(db), { logger: opts.logger === false ? false : ['log', 'warn', 'error'] });
+  // Compress responses: the task data is text and shrinks to a fraction of its size.
+  app.use(compression({ threshold: 1024 }));
   app.use(cookieParser());
   app.set('trust proxy', 1);
   app.use((_req: express.Request, res: express.Response, next: express.NextFunction) => {

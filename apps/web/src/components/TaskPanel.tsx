@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarClock, CalendarDays, CircleDot, Flag, FolderInput, MoreHorizontal, Plus, Tag, Trash2, Users, X, ArrowUpRight, ListChecks, Hash, Type, Link2, ToggleLeft, CornerLeftUp, Paperclip, Repeat as RepeatIcon, Pin } from 'lucide-react';
-import { useStore, levelOf, can } from '../store';
+import { useStore, levelOf, can, loadFullTask } from '../store';
 import type { FieldDef, Task, FieldType } from '../types';
 import { Attachments, MAX_FILE, fileSize, uploadFile } from './Attachments';
 import { TimeTracker } from './TimeTracker';
@@ -34,6 +34,12 @@ export function TaskPanel() {
     }
     s.openTask(null);
   };
+
+  // Lists load tasks in light form; fetch the description, comments and history when one is opened.
+  useEffect(() => {
+    if (!t?.partial) return;
+    loadFullTask(t.id).catch((e: Error) => useStore.getState().toast(e.message || 'Could not load this task'));
+  }, [t?.id, t?.partial]);
 
   useEffect(() => {
     if (!t) return;
@@ -251,6 +257,7 @@ function Description({ t }: { t: Task }) {
   const s = useStore();
   const [v, setV] = useState(t.description);
   useEffect(() => setV(t.description), [t.description]);
+  if (t.partial) return <div className="desc desc--loading" aria-busy="true">Loading the description…</div>;
   return (
     <textarea
       className="desc"
@@ -403,7 +410,7 @@ function Feed({ t, canComment }: { t: Task; canComment: boolean }) {
             </div>
           ),
         )}
-        {!items.length && <div className="muted" style={{ fontSize: 13 }}>No comments yet. Ask a question or share an update below.</div>}
+        {!items.length && <div className="muted" style={{ fontSize: 13 }}>{t.partial ? 'Loading comments and history…' : 'No comments yet. Ask a question or share an update below.'}</div>}
       </div>
       {canComment && <Composer t={t} />}
     </section>

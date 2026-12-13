@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useStore, type Bootstrap } from './store';
+import { useStore, loadFullTask, loadOlder, type Bootstrap } from './store';
 import { SERVER, get } from './lib/api';
 import { connectRealtime } from './lib/realtime';
 import { LoginScreen, SetupScreen, InviteScreen, ResetScreen, ChoosePasswordScreen } from './components/AuthScreens';
@@ -72,6 +72,7 @@ export function Root() {
       useStore.getState().loadBootstrap(await get<Bootstrap>('/api/bootstrap'));
       const task = new URLSearchParams(location.search).get('task');
       if (task) {
+        if (!useStore.getState().tasks.some((t) => t.id === task)) await loadFullTask(task).catch(() => null);
         useStore.getState().openTask(task);
         history.replaceState(null, '', location.pathname + location.hash);
       }
@@ -104,6 +105,13 @@ export function Root() {
 
 export function App() {
   const route = useStore((s) => s.route);
+  // Finished tasks older than the start-up window load when you open the list, folder or space they are in.
+  useEffect(() => {
+    const st = useStore.getState();
+    const ids =
+      route.kind === 'list' ? [route.id] : route.kind === 'folder' ? st.lists.filter((l) => l.folderId === route.id).map((l) => l.id) : route.kind === 'space' ? st.lists.filter((l) => l.spaceId === route.id).map((l) => l.id) : [];
+    if (ids.length) void loadOlder(ids);
+  }, [route]);
   const searchOpen = useStore((s) => s.searchOpen);
   const toasts = useStore((s) => s.toasts);
   const previewing = useStore((s) => !!s.previewAs);
@@ -117,11 +125,13 @@ export function App() {
       // #task-<id>: open that task (links from Claude, emails and chat), on its list.
       const m = location.hash.match(/^#task-([\w-]+)$/);
       if (m) {
-        const t = useStore.getState().tasks.find((x) => x.id === m[1]);
-        if (t) {
+        const open = (t: { id: string; listId: string }) => {
           useStore.setState({ route: { kind: 'list', id: t.listId } });
           useStore.getState().openTask(t.id);
-        }
+        };
+        const t = useStore.getState().tasks.find((x) => x.id === m[1]);
+        if (t) open(t);
+        else if (SERVER) loadFullTask(m[1]).then((x) => x && open(x)).catch(() => useStore.getState().toast('That task is not available to you'));
         return;
       }
       const r = hashToRoute(location.hash);
