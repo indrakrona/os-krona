@@ -74,11 +74,12 @@ export function fakeClickUp(): Fetch {
       if (v3.startsWith('/workspaces/900/docs?')) {
         const archived = v3.includes('archived=true');
         return ok({
-          docs: archived ? [{ id: 'D2', name: 'Old SOP', archived: true, parent: { id: '900', type: 7 } }] : [{ id: 'D1', name: 'Brand guide', parent: { id: 'S1', type: 4 }, date_updated: String(Date.UTC(2026, 10, 1)) }],
+          docs: archived ? [{ id: 'D2', name: 'Old SOP', archived: true, parent: { id: '900', type: 7 } }] : [{ id: 'D1', name: 'Brand guide', parent: { id: 'S1', type: 4 }, date_updated: String(Date.UTC(2026, 10, 1)) }, { id: 'D3', name: 'Doc', parent: { id: 'T1', type: 1 } }],
           next_cursor: null,
         });
       }
       if (v3.startsWith('/workspaces/900/docs/D1/pages')) return ok([{ id: 'P1', name: 'Logo', content: '# Use\n\n- **Coral** on ink\n- [site](https://krona.co.id)', pages: [{ id: 'P2', name: 'Spacing', content: 'Keep 8px.' }] }, { id: 'P3', name: 'Voice', content: 'Plain words.' }]);
+      if (v3.startsWith('/workspaces/900/docs/D3/pages')) return ok([{ id: 'P8', name: '', content: 'Cut notes' }]);
       if (v3.startsWith('/workspaces/900/docs/D2/pages')) return ok([{ id: 'P9', name: 'Old SOP', content: 'Retired.' }]);
       return { ok: false, status: 404, headers, json: async () => ({}) };
     }

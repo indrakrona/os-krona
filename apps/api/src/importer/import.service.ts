@@ -238,14 +238,17 @@ export class ImportService implements OnModuleInit, OnModuleDestroy {
           this.db.select().from(schema.folders).where(eq(schema.folders.workspaceId, ws)),
           this.db.select().from(schema.lists).where(eq(schema.lists.workspaceId, ws)),
         ]);
+        const taskRows = await this.db.select({ externalId: schema.tasks.externalId, name: schema.tasks.name, listId: schema.tasks.listId, key: schema.tasks.key }).from(schema.tasks).where(eq(schema.tasks.workspaceId, ws));
+        const taskByExt = new Map(taskRows.filter((t) => t.externalId).map((t) => [t.externalId!, t]));
         const where = (p?: { id: string }) => {
-          if (!p) return { space: 'Workspace', path: 'Workspace' };
+          if (!p) return { space: 'Workspace', path: 'Workspace', task: undefined as (typeof taskRows)[number] | undefined };
           const e = `cu:${p.id}`;
-          const l = lists.find((x) => x.externalId === e);
+          const task = taskByExt.get(e);
+          const l = lists.find((x) => x.externalId === e) ?? (task ? lists.find((x) => x.id === task.listId) : undefined);
           const f = folders.find((x) => x.externalId === e) ?? (l?.folderId ? folders.find((x) => x.id === l.folderId) : undefined);
           const sp = spaces.find((x) => x.externalId === e) ?? spaces.find((x) => x.id === (l?.spaceId ?? f?.spaceId));
           const space = sp?.name ?? 'Workspace';
-          return { space, path: [space, f?.name, l?.name].filter(Boolean).join(' / ') };
+          return { space, path: [space, f?.name, l?.name, task ? `KR-${task.key} ${task.name}` : undefined].filter(Boolean).join(' / '), task };
         };
         const known = new Map((await this.db.select().from(schema.clickupDocs).where(eq(schema.clickupDocs.workspaceId, ws))).map((r) => [r.externalId, r]));
         const folderFor = async (names: string[]) => {
@@ -283,8 +286,11 @@ export class ImportService implements OnModuleInit, OnModuleDestroy {
             };
             walk(pages, 1);
             const loc = where(d.parent);
+            // Docs made inside a task are usually just called "Doc": name them after their task.
+            const plain = !d.name?.trim() || /^(doc|untitled)$/i.test(d.name.trim());
+            const title = (loc.task && plain ? `KR-${loc.task.key} ${loc.task.name} - Doc` : d.name?.trim() || 'Untitled doc').slice(0, 250);
             const md = parts.join('\n\n');
-            const hash = createHash('sha256').update(`${d.name}|${loc.path}|${d.archived}|${md}`).digest('hex');
+            const hash = createHash('sha256').update(`${title}|${loc.path}|${d.archived}|${md}`).digest('hex');
             const prev = known.get(d.id);
             if (prev?.driveId && prev.contentHash === hash) {
               counts.unchanged++;
@@ -299,13 +305,13 @@ export class ImportService implements OnModuleInit, OnModuleDestroy {
             const folder = await folderFor(['ClickUp Docs', d.archived ? 'Archived' : loc.space]);
             let driveId: string;
             try {
-              driveId = await drive.writeDoc(prev?.driveId ?? null, d.name.slice(0, 250) || 'Untitled doc', html, folder);
+              driveId = await drive.writeDoc(prev?.driveId ?? null, title, html, folder);
             } catch (e) {
               // The copy was removed in Drive: make a new one.
-              if (prev?.driveId && (e as { status?: number }).status === 404) driveId = await drive.writeDoc(null, d.name.slice(0, 250) || 'Untitled doc', html, folder);
+              if (prev?.driveId && (e as { status?: number }).status === 404) driveId = await drive.writeDoc(null, title, html, folder);
               else throw e;
             }
-            const row = { name: d.name, driveId, location: loc.path, contentHash: hash, archived: !!d.archived, syncedAt: new Date().toISOString() };
+            const row = { name: title, driveId, location: loc.path, contentHash: hash, archived: !!d.archived, syncedAt: new Date().toISOString() };
             await this.db
               .insert(schema.clickupDocs)
               .values({ id: uid('cd-'), workspaceId: ws, externalId: d.id, ...row })

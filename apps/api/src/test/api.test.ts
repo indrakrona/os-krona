@@ -1243,7 +1243,8 @@ test('ClickUp Docs are copied into Google Drive as Google Docs, once, and update
   await imp.running.get(j.body.id);
   const job = (await owner.get(`/api/import/clickup/jobs/${j.body.id}`)).body;
   assert.equal(job.status, 'done', job.error);
-  assert.equal(job.counts.created, 2);
+  assert.equal(job.counts.created, 3);
+  assert.ok([...g.items.values()].some((i) => /^KR-\d+ .+ - Doc$/.test(i.name) && /Cut notes/.test(i.content ?? '')), 'a doc made inside a task is named after the task');
   const docs = g.byName('ClickUp Docs')!;
   assert.ok(docs, 'a ClickUp Docs folder');
   const guide = g.byName('Brand guide')!;
@@ -1258,7 +1259,7 @@ test('ClickUp Docs are copied into Google Drive as Google Docs, once, and update
   const k = await owner.post('/api/import/clickup/docs');
   await imp.running.get(k.body.id);
   const again = (await owner.get(`/api/import/clickup/jobs/${k.body.id}`)).body;
-  assert.equal(again.counts.unchanged, 2);
+  assert.equal(again.counts.unchanged, 3);
   assert.equal(g.items.size, before);
 });
 
