@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { schema, type DB } from '../db';
 import { MEMBER_COLORS, initialsOf, uid } from '../domain/logic';
 import { localNow } from '../core/digest.service';
@@ -32,6 +32,10 @@ interface CuTask {
   date_closed?: string | null;
   date_done?: string | null;
   date_updated?: string | null;
+  archived?: boolean;
+  list?: { id: string };
+  space?: { id: string };
+  attachments?: { id: string; size?: number }[];
   custom_fields?: { id: string; value?: unknown }[];
   /** task_id waits on depends_on (depends_on must finish first). */
   dependencies?: { task_id: string; depends_on: string; type?: number }[];
@@ -140,7 +144,7 @@ export class ClickUpImporter {
     return next.map((s) => ({ ...s, id: prev?.find((p) => p.name.toLowerCase() === s.name.toLowerCase())?.id ?? s.id }));
   }
 
-  private async members(team: { members: { user: CuUser; role?: number }[] }) {
+  private async members(team: { members: { user: CuUser; role?: number }[] }, readOnly = false) {
     const existing = await this.db.select().from(schema.members).where(eq(schema.members.workspaceId, this.workspaceId));
     for (const m of existing) this.memberByEmail.set(m.email.toLowerCase(), m.mergedInto ?? m.id);
     const byExternal = new Map(existing.filter((m) => m.externalId).map((m) => [m.externalId!, m.id]));
@@ -149,6 +153,10 @@ export class ClickUpImporter {
       if (!user?.email) continue;
       const email = user.email.toLowerCase();
       let id = byExternal.get(ext(user.id)) ?? this.memberByEmail.get(email);
+      if (!id && readOnly) {
+        this.counts.peopleNotInKos = (this.counts.peopleNotInKos ?? 0) + 1;
+        continue;
+      }
       if (!id) {
         id = uid('m-');
         const role = user.role === 4 ? 'guest' : user.role === 1 || user.role === 2 ? 'admin' : 'member';
@@ -340,6 +348,211 @@ export class ClickUpImporter {
     this.log(`Dependencies: ${this.counts.dependencies} linked${skipped ? `, ${skipped} skipped (the other task was not imported)` : ''}`);
   }
 
+  /**
+   * Compare K-OS with ClickUp without changing anything: every space, folder, list and task (archived ones too),
+   * what K-OS has and lacks, what differs, and what K-OS does not bring over (files, time, docs).
+   */
+  async audit(teamId: string, syncedSpaceIds: string[]) {
+    const report: Record<string, unknown> = {};
+    const { teams } = await this.get<{ teams: { id: string; name: string; members: { user: CuUser }[] }[] }>('/team');
+    const team = teams.find((t) => t.id === teamId);
+    if (!team) throw new Error('That ClickUp workspace was not found for this token');
+    await this.members(team, true);
+
+    // Structure, archived included.
+    this.step('Reading spaces, folders and lists');
+    const spaces = [
+      ...(await this.get<{ spaces: CuSpace[] }>(`/team/${teamId}/space?archived=false`)).spaces,
+      ...(await this.get<{ spaces: CuSpace[] }>(`/team/${teamId}/space?archived=true`)).spaces.map((s) => ({ ...s, archived: true })),
+    ];
+    const lists = new Map<string, { name: string; space: string; spaceId: string; folder: string | null; archived: boolean }>();
+    const folderInfo: { id: string; name: string; space: string; archived: boolean }[] = [];
+    for (const sp of spaces) {
+      for (const arch of [false, true]) {
+        const { folders } = await this.get<{ folders: CuFolder[] }>(`/space/${sp.id}/folder?archived=${arch}`);
+        for (const f of folders) {
+          folderInfo.push({ id: f.id, name: f.name, space: sp.name, archived: arch || !!sp.archived });
+          for (const l of f.lists ?? []) lists.set(l.id, { name: l.name, space: sp.name, spaceId: sp.id, folder: f.name, archived: arch || !!sp.archived || !!l.archived });
+          if (!arch) {
+            // Archived lists inside a live folder.
+            const { lists: al } = await this.get<{ lists: CuList[] }>(`/folder/${f.id}/list?archived=true`).catch(() => ({ lists: [] as CuList[] }));
+            for (const l of al) lists.set(l.id, { name: l.name, space: sp.name, spaceId: sp.id, folder: f.name, archived: true });
+          }
+        }
+        const { lists: loose } = await this.get<{ lists: CuList[] }>(`/space/${sp.id}/list?archived=${arch}`);
+        for (const l of loose) lists.set(l.id, { name: l.name, space: sp.name, spaceId: sp.id, folder: null, archived: arch || !!sp.archived });
+      }
+    }
+
+    // Every task in the workspace, archived or not.
+    const cu = new Map<string, CuTask & { archivedTask: boolean }>();
+    for (const arch of [false, true]) {
+      for (let page = 0; page < 2000; page++) {
+        this.step(`Reading ${arch ? 'archived ' : ''}tasks: ${cu.size}`);
+        const res = await this.get<{ tasks: CuTask[]; last_page?: boolean }>(`/team/${teamId}/task?page=${page}&include_closed=true&subtasks=true&archived=${arch}&order_by=created`);
+        for (const t of res.tasks) cu.set(t.id, { ...t, archivedTask: arch || !!t.archived });
+        this.progress.tasks = cu.size;
+        if (!res.tasks.length || res.last_page === true || res.tasks.length < 100) break;
+      }
+    }
+
+    // What K-OS has.
+    this.step('Comparing with K-OS');
+    const kTasks = await this.db
+      .select({ id: schema.tasks.id, key: schema.tasks.key, ext: schema.tasks.externalId, name: schema.tasks.name, statusId: schema.tasks.statusId, listId: schema.tasks.listId, assignees: schema.tasks.assignees, dueDate: schema.tasks.dueDate, deletedAt: schema.tasks.deletedAt })
+      .from(schema.tasks)
+      .where(eq(schema.tasks.workspaceId, this.workspaceId));
+    const kLists = await this.db.select({ id: schema.lists.id, ext: schema.lists.externalId, statuses: schema.lists.statuses, folderId: schema.lists.folderId, spaceId: schema.lists.spaceId }).from(schema.lists).where(eq(schema.lists.workspaceId, this.workspaceId));
+    const kFolders = await this.db.select({ id: schema.folders.id, statuses: schema.folders.statuses }).from(schema.folders).where(eq(schema.folders.workspaceId, this.workspaceId));
+    const kSpaces = await this.db.select({ id: schema.spaces.id, ext: schema.spaces.externalId, statuses: schema.spaces.statuses }).from(schema.spaces).where(eq(schema.spaces.workspaceId, this.workspaceId));
+    const kByExt = new Map(kTasks.filter((t) => t.ext).map((t) => [t.ext!, t]));
+    const kListByExt = new Map(kLists.filter((l) => l.ext).map((l) => [l.ext!, l]));
+    const statusName = (listId: string, statusId: string) => {
+      const l = kLists.find((x) => x.id === listId);
+      const sts = l?.statuses ?? kFolders.find((f) => f.id === l?.folderId)?.statuses ?? kSpaces.find((s) => s.id === l?.spaceId)?.statuses ?? [];
+      return sts.find((s) => s.id === statusId)?.name?.toLowerCase() ?? '';
+    };
+    const kListOf = new Map(kLists.map((l) => [l.id, l.ext]));
+
+    const synced = new Set(syncedSpaceIds);
+    const missing: { cu: string; name: string; where: string; reason: string }[] = [];
+    const drift = { name: 0, status: 0, assignees: 0, due: 0, list: 0, deletedInKos: 0 };
+    const driftSamples: string[] = [];
+    let files = 0;
+    let fileBytes = 0;
+    let archivedTasks = 0;
+    for (const t of cu.values()) {
+      const l = t.list ? lists.get(t.list.id) : undefined;
+      const where = l ? `${l.space}${l.folder ? ' / ' + l.folder : ''} / ${l.name}` : `list ${t.list?.id}`;
+      for (const a of t.attachments ?? []) {
+        files++;
+        fileBytes += Number(a.size ?? 0);
+      }
+      if (t.archivedTask) archivedTasks++;
+      const k = kByExt.get(ext(t.id));
+      if (!k) {
+        const reason = t.archivedTask ? 'archived task' : l?.archived ? 'in an archived list' : l && !synced.has(l.spaceId) ? 'space not synced' : 'not imported';
+        missing.push({ cu: t.id, name: t.name, where, reason });
+        continue;
+      }
+      if (k.deletedAt) {
+        drift.deletedInKos++;
+        continue;
+      }
+      const sample = (what: string) => driftSamples.length < 60 && driftSamples.push(`KR-${k.key} ${what}`);
+      if (k.name !== t.name.slice(0, 500)) {
+        drift.name++;
+        sample(`name: K-OS "${k.name}" / ClickUp "${t.name}"`);
+      }
+      const cuStatus = t.status?.status?.toLowerCase() ?? '';
+      if (statusName(k.listId, k.statusId) !== cuStatus) {
+        drift.status++;
+        sample(`status: K-OS "${statusName(k.listId, k.statusId)}" / ClickUp "${cuStatus}"`);
+      }
+      const cuAssignees = (t.assignees ?? []).map((a) => this.who(a)).filter(Boolean).sort().join(',');
+      if ([...k.assignees].sort().join(',') !== cuAssignees) {
+        drift.assignees++;
+        sample('assignees differ');
+      }
+      if ((k.dueDate ?? null) !== this.date(t.due_date)) {
+        drift.due++;
+        sample(`due: K-OS ${k.dueDate} / ClickUp ${this.date(t.due_date)}`);
+      }
+      if (t.list && kListOf.get(k.listId) !== ext(t.list.id)) {
+        drift.list++;
+        sample('in a different list');
+      }
+    }
+    const cuIds = new Set([...cu.keys()].map(ext));
+    const gone = kTasks.filter((t) => t.ext?.startsWith('cu:') && !t.deletedAt && !cuIds.has(t.ext));
+
+    const byReason: Record<string, number> = {};
+    for (const m of missing) byReason[m.reason] = (byReason[m.reason] ?? 0) + 1;
+    const missingByPlace: Record<string, number> = {};
+    for (const m of missing) missingByPlace[m.where] = (missingByPlace[m.where] ?? 0) + 1;
+
+    // Time tracked and Docs, which K-OS does not bring over.
+    this.step('Counting time entries and docs');
+    let timeEntries = 0;
+    let timeMs = 0;
+    const assignee = team.members.map((m) => m.user.id).join(',');
+    for (let year = 2018; year <= new Date().getFullYear(); year++) {
+      const start = Date.UTC(year, 0, 1);
+      const end = Date.UTC(year + 1, 0, 1) - 1;
+      const r = await this.get<{ data: { duration: string | number }[] }>(`/team/${teamId}/time_entries?start_date=${start}&end_date=${end}&assignee=${assignee}`).catch(() => ({ data: [] }));
+      timeEntries += r.data.length;
+      timeMs += r.data.reduce((n, e) => n + Math.max(0, Number(e.duration) || 0), 0);
+    }
+    let docs: number | null = null;
+    try {
+      const res = await this.fetchImpl(`https://api.clickup.com/api/v3/workspaces/${teamId}/docs?limit=100`, { headers: { Authorization: this.token }, signal: AbortSignal.timeout(30_000) });
+      if (res.ok) {
+        const j = (await res.json()) as { docs?: unknown[]; next_cursor?: string };
+        docs = j.docs?.length ?? 0;
+        if (j.next_cursor) docs = -docs; // more than one page: at least this many
+      }
+    } catch {
+      docs = null;
+    }
+
+    // K-OS side: when finished tasks are dated, and statuses by group (names like "Completed" in an in-progress group).
+    const closedByMonth = await this.db
+      .select({ m: sql<string>`to_char(${schema.tasks.closedAt}, 'YYYY-MM')`, n: sql<number>`count(*)::int` })
+      .from(schema.tasks)
+      .where(and(eq(schema.tasks.workspaceId, this.workspaceId), isNull(schema.tasks.deletedAt), sql`${schema.tasks.closedAt} is not null`))
+      .groupBy(sql`1`)
+      .orderBy(sql`1`);
+    const groupOf = (listId: string, statusId: string) => {
+      const l = kLists.find((x) => x.id === listId);
+      const sts = l?.statuses ?? kFolders.find((f) => f.id === l?.folderId)?.statuses ?? kSpaces.find((sp) => sp.id === l?.spaceId)?.statuses ?? [];
+      return sts.find((st) => st.id === statusId)?.group ?? '?';
+    };
+    const statusCounts: Record<string, number> = {};
+    for (const t of kTasks) {
+      if (t.deletedAt) continue;
+      const k = `${groupOf(t.listId, t.statusId)}: ${statusName(t.listId, t.statusId)}`;
+      statusCounts[k] = (statusCounts[k] ?? 0) + 1;
+    }
+
+    Object.assign(report, {
+      clickup: {
+        spaces: spaces.length,
+        archivedSpaces: spaces.filter((s) => s.archived).length,
+        folders: folderInfo.length,
+        archivedFolders: folderInfo.filter((f) => f.archived).length,
+        lists: lists.size,
+        archivedLists: [...lists.values()].filter((l) => l.archived).length,
+        tasks: cu.size,
+        archivedTasks,
+        filesOnTasks: files,
+        fileMB: Math.round(fileBytes / 1048576),
+        timeEntries,
+        timeHours: Math.round(timeMs / 3600000),
+        docs,
+      },
+      kos: { tasksFromClickUp: kTasks.filter((t) => t.ext?.startsWith('cu:') && !t.deletedAt).length, listsFromClickUp: kListByExt.size },
+      spacesNotSynced: spaces.filter((s) => !synced.has(s.id)).map((s) => ({ name: s.name, archived: !!s.archived, tasks: [...cu.values()].filter((t) => t.list && lists.get(t.list.id)?.spaceId === s.id).length })),
+      missing: { total: missing.length, byReason, byPlace: Object.entries(missingByPlace).sort((a, b) => b[1] - a[1]).slice(0, 60), sample: missing.filter((m) => m.reason === 'not imported').slice(0, 40) },
+      drift,
+      driftSamples,
+      deletedInClickUp: { total: gone.length, sample: gone.slice(0, 30).map((t) => `KR-${t.key} ${t.name}`) },
+      kosClosedByMonth: closedByMonth,
+      kosStatuses: Object.entries(statusCounts).sort((a, b) => b[1] - a[1]),
+    });
+    return report;
+  }
+
+  /** Tasks closed by a K-OS clean-up (not undone) and still in that status: ClickUp must not reopen them. */
+  private kept?: Map<string, string>;
+  private async keptClosed() {
+    if (!this.kept) {
+      this.kept = new Map();
+      const batches = await this.db.select({ changes: schema.bulkChanges.changes }).from(schema.bulkChanges).where(and(eq(schema.bulkChanges.workspaceId, this.workspaceId), isNull(schema.bulkChanges.undoneAt)));
+      for (const b of batches) for (const c of b.changes) this.kept.set(c.taskId, c.to);
+    }
+    return this.kept;
+  }
+
   private async tasks(cuListId: string, listId: string, statuses: Status[], fields: CuField[], opts: ImportOptions) {
     const all: CuTask[] = [];
     for (let page = 0; page < 200; page++) {
@@ -368,6 +581,8 @@ export class ClickUpImporter {
         await this.db.update(schema.workspaces).set({ nextKey: key + 1 }).where(eq(schema.workspaces.id, this.workspaceId));
       }
       const pri = t.priority?.priority;
+      // Closed in a K-OS clean-up and not reopened in K-OS since: keep it closed, take everything else from ClickUp.
+      const keep = prev && (await this.keptClosed()).get(prev.id) === prev.statusId ? { statusId: prev.statusId, closedAt: prev.closedAt, statusChangedAt: prev.statusChangedAt } : null;
       const { id } = await this.upsert(schema.tasks, ext(t.id), {
         id: uid('t-'),
         key,
@@ -389,6 +604,7 @@ export class ClickUpImporter {
         closedAt: ['done', 'closed'].includes(st.group) ? new Date(Number(t.date_done ?? t.date_closed ?? t.date_updated ?? Date.now())).toISOString() : null,
         statusChangedAt: t.date_updated ? new Date(Number(t.date_updated)).toISOString() : new Date().toISOString(),
         createdBy: this.who(t.creator) ?? this.actorId,
+        ...(keep ?? {}),
       });
       idByCu.set(t.id, id);
       this.progress.tasks++;

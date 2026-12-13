@@ -9,7 +9,7 @@ import { DriveService } from '../drive/drive.service';
 import { hasSecretKey, open, seal } from '../core/secrets';
 import { uid } from '../domain/logic';
 
-type Kind = 'import' | 'sync' | 'full';
+type Kind = 'import' | 'sync' | 'full' | 'audit';
 const AUTO_MS = { off: 0, hourly: 3600_000, '3h': 3 * 3600_000, daily: 24 * 3600_000 } as const;
 /** A running job that has not reported for this long is treated as stuck. */
 const STALE_MS = 3 * 60_000;
@@ -157,6 +157,38 @@ export class ImportService implements OnModuleInit, OnModuleDestroy {
       this.running.delete(id);
       this.rt.emitStructure(ws);
       this.drive.kick(ws);
+    })();
+    this.running.set(id, job);
+    return { id };
+  }
+
+  /** Compare K-OS with ClickUp (read-only). Runs as a job; the report is saved on it. */
+  async audit(me: MemberRow) {
+    this.access.requireAdmin(me);
+    const ws = me.workspaceId;
+    const [cfg] = await this.db.select().from(schema.clickupSync).where(eq(schema.clickupSync.workspaceId, ws));
+    if (!cfg) throw bad('Connect ClickUp first');
+    if (await this.activeJob(ws)) throw bad('A ClickUp job is running. Try again when it finishes.');
+    const token = open(cfg.tokenSealed);
+    const id = uid('job-');
+    const startedAt = new Date().toISOString();
+    await this.db.insert(schema.importJobs).values({ id, workspaceId: ws, status: 'running', kind: 'audit', startedBy: me.id, startedAt, heartbeatAt: startedAt });
+    const lines: string[] = [];
+    const imp = this.importer(ws, cfg.savedBy, token, (l) => lines.push(l));
+    let last = 0;
+    imp.onProgress = () => {
+      if (Date.now() - last < 1500) return;
+      last = Date.now();
+      void this.db.update(schema.importJobs).set({ progress: { ...imp.progress }, counts: { ...imp.counts }, log: lines.slice(-100), heartbeatAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
+    };
+    const job = (async () => {
+      try {
+        const report = await imp.audit(cfg.teamId, cfg.spaceIds);
+        await this.db.update(schema.importJobs).set({ status: 'done', report, counts: { ...imp.counts }, progress: { ...imp.progress, step: 'Finished' }, finishedAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
+      } catch (e) {
+        await this.db.update(schema.importJobs).set({ status: 'failed', error: (e as Error).message, finishedAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
+      }
+      this.running.delete(id);
     })();
     this.running.set(id, job);
     return { id };

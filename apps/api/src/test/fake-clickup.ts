@@ -67,6 +67,25 @@ export function fakeClickUp(): Fetch {
     const auth = init?.headers?.Authorization;
     const headers = { get: () => null };
     if (auth !== 'pk_test_123') return { ok: false, status: 401, headers, json: async () => ({}) };
+    // Read-only audit: every task across the workspace (live, then archived), time entries, and empty archived places.
+    const team = path.match(/^\/team\/900\/task\?page=(\d+)&include_closed=true&subtasks=true&archived=(true|false)/);
+    if (team) {
+      const tasks =
+        team[2] === 'false' && team[1] === '0'
+          ? [
+              { id: 'T1', name: 'Hanwa launch reel', status: { status: 'designing', type: 'custom' }, list: { id: 'L1' }, assignees: [{ id: 11 }], attachments: [{ id: 'a1', size: 2097152 }] },
+              { id: 'T2', name: 'Storyboard', status: { status: 'open', type: 'open' }, list: { id: 'L1' }, parent: 'T1', assignees: [] },
+              { id: 'T3', name: 'Renew licences', status: { status: 'complete', type: 'closed' }, list: { id: 'L2' }, assignees: [{ id: 12 }] },
+              { id: 'T8', name: 'Added in ClickUp since', status: { status: 'to do', type: 'open' }, list: { id: 'L2' }, assignees: [] },
+            ]
+          : team[2] === 'true' && team[1] === '0'
+            ? [{ id: 'T9', name: 'Archived in ClickUp', status: { status: 'to do', type: 'open' }, list: { id: 'L2' }, archived: true }]
+            : [];
+      return { ok: true, status: 200, headers, json: async () => ({ tasks, last_page: true }) };
+    }
+    if (/^\/team\/900\/time_entries/.test(path)) return { ok: true, status: 200, headers, json: async () => ({ data: path.includes(`start_date=${Date.UTC(2026, 0, 1)}`) ? [{ duration: '5400000' }] : [] }) };
+    if (/^\/team\/900\/space\?archived=true$/.test(path)) return { ok: true, status: 200, headers, json: async () => ({ spaces: [{ id: 's9', name: 'Old projects (archived)' }] }) };
+    if (/\/(folder|list)\?archived=(true|false)$/.test(path) && !(path in routes)) return { ok: true, status: 200, headers, json: async () => ({ folders: [], lists: [] }) };
     if (!(path in routes)) return { ok: false, status: 404, headers, json: async () => ({ err: path }) };
     return { ok: true, status: 200, headers, json: async () => JSON.parse(JSON.stringify(routes[path])) };
   };

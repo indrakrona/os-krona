@@ -1112,3 +1112,41 @@ test('clean-up: close old open tasks quietly, dated to their own dates, with und
   assert.equal((await owner.post(`/api/cleanup/${run.id}/undo`)).status, 400, 'once only');
   assert.equal((await owner.get('/api/cleanup')).body[0].undoneAt !== null, true);
 });
+
+test('ClickUp audit compares without changing anything; syncs keep clean-up closures', async () => {
+  const imp = app.get(ImportService);
+  imp.fetchImpl = fakeClickUp();
+  imp.delayMs = 0;
+  const j = await owner.post('/api/import/clickup', { token: 'pk_test_123', teamId: '900', spaceIds: ['s1'] });
+  await imp.running.get(j.body.id);
+  const b = (await owner.get('/api/bootstrap')).body;
+  const people = b.members.length;
+  const renew = b.tasks.find((t: { name: string }) => t.name === 'Hanwa launch reel');
+  const list = b.lists.find((l: { id: string }) => l.id === renew.listId);
+  // Close it in a K-OS clean-up, then sync everything again from ClickUp (where it is still open).
+  const cl = (await owner.post('/api/cleanup', { kind: 'list', id: list.id, before: '2099-01-01' })).body;
+  assert.ok(cl.count >= 1);
+  const closedStatus = (await owner.get(`/api/tasks/${renew.id}`)).body.statusId;
+  await imp.running.get((await owner.post('/api/import/clickup/sync', { full: true })).body.id);
+  const after = (await owner.get(`/api/tasks/${renew.id}`)).body;
+  assert.equal(after.statusId, closedStatus, 'ClickUp does not reopen what a K-OS clean-up closed');
+  assert.equal(after.name, 'Hanwa launch reel');
+
+  const a = await owner.post('/api/import/clickup/audit');
+  assert.equal(a.status, 200);
+  await imp.running.get(a.body.id);
+  const job = (await owner.get(`/api/import/clickup/jobs/${a.body.id}`)).body;
+  assert.equal(job.status, 'done', job.error);
+  const r = job.report;
+  assert.equal(r.clickup.tasks, 5);
+  assert.equal(r.clickup.archivedTasks, 1);
+  assert.equal(r.clickup.filesOnTasks, 1);
+  assert.equal(r.clickup.fileMB, 2);
+  assert.equal(r.clickup.timeHours, 2);
+  assert.equal(r.missing.byReason['not imported'], 1, 'T8 was added in ClickUp and is not in K-OS');
+  assert.equal(r.missing.byReason['archived task'], 1);
+  assert.ok(r.spacesNotSynced.some((s: { name: string }) => s.name === 'ARCHIVES / PAST CLIENTS'));
+  assert.ok(r.drift.status >= 1, 'the clean-up shows as a status difference');
+  assert.equal((await owner.get('/api/bootstrap')).body.members.length, people, 'the audit adds nobody');
+  await owner.post(`/api/cleanup/${cl.id}/undo`);
+});

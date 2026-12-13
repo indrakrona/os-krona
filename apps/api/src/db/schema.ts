@@ -261,7 +261,7 @@ export const importJobs = pgTable('import_jobs', {
   workspaceId: text('workspace_id').notNull(),
   status: text('status').notNull().$type<'running' | 'done' | 'failed' | 'interrupted'>(),
   /** import = first import from the wizard, sync = changes since the last sync, full = everything again. */
-  kind: text('kind').notNull().default('import').$type<'import' | 'sync' | 'full'>(),
+  kind: text('kind').notNull().default('import').$type<'import' | 'sync' | 'full' | 'audit'>(),
   /** Who or what started it: a person's id, or 'auto'. */
   startedBy: text('started_by'),
   progress: jsonb('progress').notNull().$type<{ listsDone: number; listsTotal: number; tasks: number; step: string }>().default({ listsDone: 0, listsTotal: 0, tasks: 0, step: '' }),
@@ -269,6 +269,8 @@ export const importJobs = pgTable('import_jobs', {
   counts: jsonb('counts').notNull().$type<Record<string, number>>().default({}),
   log: jsonb('log').notNull().$type<string[]>().default([]),
   error: text('error'),
+  /** For audits: how K-OS compares with ClickUp. */
+  report: jsonb('report').$type<Record<string, unknown>>(),
   startedAt: ts('started_at').notNull().defaultNow(),
   finishedAt: ts('finished_at'),
 });
