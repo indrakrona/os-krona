@@ -1060,6 +1060,21 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke-width: 1.6; }
 .fld input { height: 40px; padding: 0 12px; border: 1px solid var(--line-2); background: var(--bg); font: 14.5px var(--b); color: var(--text); outline: 0; }
 .fld input:focus { border-color: var(--text); }
 .set-act { display: flex; align-items: center; gap: 12px; font-size: 13px; }
+.desc--view { position: relative; min-height: 0; resize: none; height: auto; padding-right: 64px; }
+.desc__edit { position: absolute; top: 8px; right: 8px; height: 26px; padding: 0 10px; font-size: 12px; }
+.md { font: 400 14.5px/1.65 var(--b); color: var(--text); overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 10px; }
+.md h3, .md h4, .md h5, .md h6 { font-family: var(--h); margin: 14px 0 6px; line-height: 1.3; }
+.md h3 { font-size: 17px; } .md h4 { font-size: 15.5px; } .md h5, .md h6 { font-size: 14.5px; }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; } .md li { margin: 2px 0; }
+.md li.md-check { list-style: none; margin-left: -20px; } .md li.md-check input { margin: 0 8px 0 0; vertical-align: -2px; accent-color: var(--coral); }
+.md a { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; background: var(--line); padding: 1px 4px; }
+.md pre { background: var(--line); padding: 10px 12px; overflow-x: auto; margin: 0 0 10px; } .md pre code { background: none; padding: 0; }
+.md blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 3px solid var(--line-2, var(--line)); color: var(--text-2); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.md-table { overflow-x: auto; margin: 0 0 10px; } .md table { border-collapse: collapse; font-size: 13.5px; } .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; } .md th { font-family: var(--h); font-weight: 600; }
 .desc--loading { display: flex; align-items: center; color: var(--muted); font-size: 13.5px; }
 .arch-tag { margin-left: 6px; font-size: 10.5px; opacity: .6; }
 .side__label button.is-on { color: var(--text); }

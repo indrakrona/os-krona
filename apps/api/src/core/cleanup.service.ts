@@ -115,18 +115,19 @@ export class CleanupService {
   }
 
   async run(me: MemberRow, raw: Record<string, unknown>) {
-    if (raw.rule === 'notes') throw bad('Note-only tasks are reviewed one by one, not closed in bulk');
+    // Note-only tasks close only list by list, after someone has looked at that list and said so.
+    if (raw.rule === 'notes' && !(raw.kind === 'list' && raw.reviewed === true)) throw bad('Note-only tasks are closed one list at a time, after the list has been reviewed');
     const p = await this.plan(me, raw);
     if (!p.tasks.length) return { id: null, count: 0 };
     const batchId = uid('bc-');
     const label =
-      p.rule === 'overdue' ? `marked done in a clean-up: overdue since before ${p.before}` : p.rule === 'empty' ? 'marked done in a clean-up: an empty task (no assignee, date, notes or activity)' : `marked done in a clean-up of old open tasks in ${p.name}`;
+      p.rule === 'overdue' ? `marked done in a clean-up: overdue since before ${p.before}` : p.rule === 'empty' ? 'marked done in a clean-up: an empty task (no assignee, date, notes or activity)' : p.rule === 'notes' ? 'marked done after a review of note-only tasks in this list' : `marked done in a clean-up of old open tasks in ${p.name}`;
     await this.db.transaction(async (tx) => {
       await tx.insert(schema.bulkChanges).values({
         id: batchId,
         workspaceId: me.workspaceId,
         actorId: me.id,
-        label: p.rule === 'overdue' ? `${p.tasks.length} tasks overdue since before ${p.before} in ${p.name}` : p.rule === 'empty' ? `${p.tasks.length} empty tasks created before ${p.before} in ${p.name}` : `${p.tasks.length} open tasks in ${p.name} from before ${p.before}`,
+        label: p.rule === 'overdue' ? `${p.tasks.length} tasks overdue since before ${p.before} in ${p.name}` : p.rule === 'empty' ? `${p.tasks.length} empty tasks created before ${p.before} in ${p.name}` : p.rule === 'notes' ? `${p.tasks.length} reviewed note-only tasks in ${p.name}` : `${p.tasks.length} open tasks in ${p.name} from before ${p.before}`,
         changes: p.tasks.map((t) => ({ taskId: t.id, statusId: t.statusId, closedAt: t.closedAt, statusChangedAt: t.statusChangedAt, to: t.to })),
       });
       // Group by the status it moves to and the day it is dated to, so it is a few statements, not thousands.

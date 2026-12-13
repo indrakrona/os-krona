@@ -129,6 +129,21 @@ export class DriveClient {
     });
   }
 
+  /**
+   * Create or replace a Google Doc from HTML: Drive converts it, so headings, lists, links and tables carry over.
+   * With an id, the existing doc's content (and name) is replaced in place, keeping its link.
+   */
+  async writeDoc(id: string | null, name: string, html: string, parent: string): Promise<string> {
+    const boundary = `kos${Date.now().toString(36)}`;
+    const meta = id ? { name } : { name, parents: [parent], mimeType: 'application/vnd.google-apps.document' };
+    const body =
+      `--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n` +
+      `--${boundary}\r\ncontent-type: text/html; charset=UTF-8\r\n\r\n${html}\r\n--${boundary}--`;
+    const url = id ? `${UPLOAD}/files/${encodeURIComponent(id)}?uploadType=multipart&fields=id&supportsAllDrives=true` : `${UPLOAD}/files?uploadType=multipart&fields=id&supportsAllDrives=true`;
+    const res = await this.call(url, { method: id ? 'PATCH' : 'POST', headers: { 'content-type': `multipart/related; boundary=${boundary}` }, body });
+    return ((await res.json()) as { id: string }).id;
+  }
+
   /** Upload a file from disk with a resumable upload (works for large files). */
   async upload(name: string, mime: string, parent: string, path: string): Promise<string> {
     const size = statSync(path).size;

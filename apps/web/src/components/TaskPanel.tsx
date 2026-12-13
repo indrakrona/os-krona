@@ -11,6 +11,7 @@ import { AssigneeControl, DueControl, FieldControl, PriorityControl, StatusContr
 import { Avatar, MenuItem, Popover, usePopover } from './ui';
 import { statusOf } from '../lib/view';
 import { cx, timeAgo, uid } from '../lib/util';
+import { Markdown } from '../lib/markdown';
 
 const FIELD_ICON: Record<FieldType, ReactNode> = {
   dropdown: <CircleDot />,
@@ -256,15 +257,30 @@ function Tags({ t }: { t: Task }) {
 function Description({ t }: { t: Task }) {
   const s = useStore();
   const [v, setV] = useState(t.description);
+  const [editing, setEditing] = useState(false);
   useEffect(() => setV(t.description), [t.description]);
+  useEffect(() => setEditing(false), [t.id]);
   if (t.partial) return <div className="desc desc--loading" aria-busy="true">Loading the description…</div>;
+  // Shown formatted (bold, links, lists); click or Edit to change the text itself.
+  if (!editing && t.description.trim()) {
+    return (
+      <div className="desc desc--view">
+        <Markdown text={t.description} />
+        <button className="desc__edit btn btn--ghost" onClick={() => setEditing(true)}>Edit</button>
+      </div>
+    );
+  }
   return (
     <textarea
       className="desc"
       value={v}
+      autoFocus={editing}
       onChange={(e) => setV(e.target.value)}
-      onBlur={() => v !== t.description && s.updateTask(t.id, { description: v })}
-      placeholder="What needs to happen, why it matters, and what done looks like."
+      onBlur={() => {
+        if (v !== t.description) s.updateTask(t.id, { description: v });
+        setEditing(false);
+      }}
+      placeholder="What needs to happen, why it matters, and what done looks like. You can use **bold**, lists and links."
       aria-label="Description"
     />
   );

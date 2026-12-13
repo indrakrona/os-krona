@@ -16,6 +16,7 @@ interface CuTask {
   custom_id?: string | null;
   name: string;
   text_content?: string | null;
+  markdown_description?: string | null;
   description?: string | null;
   status: CuStatus;
   orderindex?: string | number;
@@ -40,6 +41,8 @@ interface CuTask {
   /** task_id waits on depends_on (depends_on must finish first). */
   dependencies?: { task_id: string; depends_on: string; type?: number }[];
 }
+export interface CuDoc { id: string; name: string; parent?: { id: string; type: number }; date_created?: number | string; date_updated?: number | string; archived?: boolean; deleted?: boolean; creator?: number }
+export interface CuPage { id: string; name?: string; content?: string; archived?: boolean; deleted?: boolean; pages?: CuPage[] }
 interface CuComment { id: string; comment_text: string; user?: { id: number; email?: string }; date?: string; reply_count?: number | string }
 interface CuTimeEntry { id: string; task?: { id: string } | null; user?: { id: number; email?: string }; start?: string; end?: string; duration?: string | number; description?: string }
 
@@ -64,6 +67,7 @@ export interface Progress {
 }
 
 const API = 'https://api.clickup.com/api/v2';
+const API3 = 'https://api.clickup.com/api/v3';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GROUP_OF: Record<string, StatusGroup> = { open: 'notstarted', unstarted: 'notstarted', custom: 'active', active: 'active', done: 'done', closed: 'closed' };
 const COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -99,12 +103,12 @@ export class ClickUpImporter {
     private tz = 'Asia/Jakarta',
   ) {}
 
-  private async get<T>(path: string): Promise<T> {
+  private async get<T>(path: string, base = API): Promise<T> {
     for (let attempt = 0; attempt < 6; attempt++) {
       this.counts.requests++;
       let res;
       try {
-        res = await this.fetchImpl(API + path, { headers: { Authorization: this.token, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30_000) });
+        res = await this.fetchImpl(base + path, { headers: { Authorization: this.token, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30_000) });
       } catch {
         throw new Error('K-OS could not reach ClickUp. Check that this server can open api.clickup.com.');
       }
@@ -454,6 +458,27 @@ export class ClickUpImporter {
     this.log(`Dependencies: ${this.counts.dependencies} linked${skipped ? `, ${skipped} skipped (the other task was not imported)` : ''}`);
   }
 
+  /** Every ClickUp Doc in the workspace (archived ones too), with where it sits. */
+  async listDocs(teamId: string) {
+    const out: CuDoc[] = [];
+    for (const archived of [false, true]) {
+      let cursor = '';
+      for (let page = 0; page < 200; page++) {
+        const r = await this.get<{ docs: CuDoc[]; next_cursor?: string | null }>(`/workspaces/${teamId}/docs?limit=100&archived=${archived}&deleted=false${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, API3);
+        for (const d of r.docs ?? []) if (!out.some((x) => x.id === d.id)) out.push({ ...d, archived: archived || !!d.archived });
+        if (!r.next_cursor || !(r.docs ?? []).length) break;
+        cursor = r.next_cursor;
+      }
+    }
+    return out;
+  }
+
+  /** A doc's pages, nested, with their content as Markdown. */
+  async docPages(teamId: string, docId: string) {
+    const r = await this.get<CuPage[] | { pages: CuPage[] }>(`/workspaces/${teamId}/docs/${docId}/pages?max_page_depth=-1&content_format=text%2Fmd`, API3);
+    return Array.isArray(r) ? r : (r.pages ?? []);
+  }
+
   /**
    * Compare K-OS with ClickUp without changing anything: every space, folder, list and task (archived ones too),
    * what K-OS has and lacks, what differs, and what K-OS does not bring over (files, time, docs).
@@ -668,7 +693,7 @@ export class ClickUpImporter {
     const full = !opts.updatedSince;
     for (const arch of full ? [false, true] : [false]) {
       for (let page = 0; page < 200; page++) {
-        const res = await this.get<{ tasks: CuTask[]; last_page?: boolean }>(`/list/${cuListId}/task?archived=${arch}&subtasks=true&include_closed=${opts.includeClosed !== false}&page=${page}${opts.updatedSince ? `&date_updated_gt=${opts.updatedSince}` : ''}`);
+        const res = await this.get<{ tasks: CuTask[]; last_page?: boolean }>(`/list/${cuListId}/task?archived=${arch}&subtasks=true&include_markdown_description=true&include_closed=${opts.includeClosed !== false}&page=${page}${opts.updatedSince ? `&date_updated_gt=${opts.updatedSince}` : ''}`);
         for (const t of res.tasks) if (!all.some((x) => x.id === t.id)) all.push({ ...t, arch: arch || listArchived || !!t.archived });
         if (res.last_page !== false && (res.last_page === true || res.tasks.length < 100)) break;
       }
@@ -706,7 +731,8 @@ export class ClickUpImporter {
         listId,
         parentId: t.parent ? idByCu.get(t.parent) ?? (await this.idOf(t.parent)) : null,
         name: t.name.slice(0, 500),
-        description: (t.text_content ?? t.description ?? '').slice(0, 50_000),
+        // The formatted (Markdown) description when ClickUp gives it: bold, links, lists and images survive.
+        description: (t.markdown_description || t.text_content || t.description || '').slice(0, 50_000),
         statusId: st.id,
         assignees,
         watchers,
@@ -722,7 +748,6 @@ export class ClickUpImporter {
         statusChangedAt: t.date_updated ? new Date(Number(t.date_updated)).toISOString() : new Date().toISOString(),
         createdBy: this.who(t.creator) ?? this.actorId,
         archived: t.arch,
-        externalUpdatedAt: t.date_updated ?? null,
         ...(keep ?? {}),
       });
       idByCu.set(t.id, id);
@@ -734,7 +759,8 @@ export class ClickUpImporter {
         await this.db.insert(schema.activity).values({ id: uid('a-'), workspaceId: this.workspaceId, taskId: id, actorId: this.actorId, text: `imported this task from ClickUp${t.custom_id ? ` (${t.custom_id})` : ''}` });
       }
       // Comments (and replies) are read for new tasks and ones ClickUp says changed since K-OS last read them.
-      if (opts.includeComments !== false && (!prev || !prev.externalUpdatedAt || prev.externalUpdatedAt !== (t.date_updated ?? null))) {
+      const readComments = opts.includeComments !== false && (!prev || !prev.externalUpdatedAt || prev.externalUpdatedAt !== (t.date_updated ?? null));
+      if (readComments) {
         const { comments } = await this.get<{ comments: CuComment[] }>(`/task/${t.id}/comment`);
         for (const c of [...comments].reverse()) {
           const [prevC] = await this.db.select().from(schema.comments).where(and(eq(schema.comments.workspaceId, this.workspaceId), eq(schema.comments.externalId, ext(c.id))));
@@ -770,6 +796,8 @@ export class ClickUpImporter {
           }
         }
       }
+      // Only now, with its comments read, is the task marked as up to date (a stopped sync re-reads it next time).
+      if (readComments || opts.includeComments === false) await this.db.update(schema.tasks).set({ externalUpdatedAt: t.date_updated ?? null }).where(eq(schema.tasks.id, id));
     }
     return all.length;
   }

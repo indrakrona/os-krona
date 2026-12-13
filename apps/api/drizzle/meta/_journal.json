@@ -127,6 +127,13 @@
       "when": 1797133301529,
       "tag": "0017_external_updated",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797135782171,
+      "tag": "0018_no_duplicates",
+      "breakpoints": true
     }
   ]
 }

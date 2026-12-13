@@ -4,12 +4,13 @@ import { schema, type DB } from '../db';
 import { DB_TOKEN, bad, config, notFound, str, type MemberRow } from '../core/base';
 import { AccessService } from '../core/access.service';
 import { RealtimeGateway } from '../core/realtime.gateway';
-import { ClickUpImporter, type Fetch, type ImportOptions } from './clickup';
+import { createHash } from 'crypto';
+import { ClickUpImporter, type CuPage, type Fetch, type ImportOptions } from './clickup';
 import { DriveService } from '../drive/drive.service';
 import { hasSecretKey, open, seal } from '../core/secrets';
 import { uid } from '../domain/logic';
 
-type Kind = 'import' | 'sync' | 'full' | 'audit';
+type Kind = 'import' | 'sync' | 'full' | 'audit' | 'docs';
 const AUTO_MS = { off: 0, hourly: 3600_000, '3h': 3 * 3600_000, daily: 24 * 3600_000 } as const;
 /** A running job that has not reported for this long is treated as stuck. */
 const STALE_MS = 3 * 60_000;
@@ -186,6 +187,7 @@ export class ImportService implements OnModuleInit, OnModuleDestroy {
       try {
         this.log.log(`Audit ${id} started`);
         const report = await imp.audit(cfg.teamId, cfg.allSpaces ? null : cfg.spaceIds);
+        report.duplicates = await this.duplicates(ws);
         clearInterval(beat);
         await this.db.update(schema.importJobs).set({ status: 'done', report, counts: { ...imp.counts }, log: lines.slice(-100), progress: { ...imp.progress, step: 'Finished' }, finishedAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
         this.log.log(`Audit ${id} finished after ${imp.counts.requests} ClickUp requests`);
@@ -198,6 +200,154 @@ export class ImportService implements OnModuleInit, OnModuleDestroy {
     })();
     this.running.set(id, job);
     return { id };
+  }
+
+  /**
+   * Copy every ClickUp Doc into the connected Google Drive as a Google Doc:
+   *   K-OS / ClickUp Docs / <space> / <doc>   (archived docs under "ClickUp Docs / Archived")
+   * Run again, it only rewrites docs that changed in ClickUp; each keeps its Drive link.
+   */
+  async docs(me: MemberRow) {
+    this.access.requireAdmin(me);
+    const ws = me.workspaceId;
+    const [cfg] = await this.db.select().from(schema.clickupSync).where(eq(schema.clickupSync.workspaceId, ws));
+    if (!cfg) throw bad('Connect ClickUp first');
+    const acct = await this.drive.account(ws);
+    if (!acct) throw bad('Connect Google Drive first (Drive in the menu).');
+    if (await this.activeJob(ws)) throw bad('A ClickUp job is running. Try again when it finishes.');
+    const token = open(cfg.tokenSealed);
+    const id = uid('job-');
+    const startedAt = new Date().toISOString();
+    await this.db.insert(schema.importJobs).values({ id, workspaceId: ws, status: 'running', kind: 'docs', startedBy: me.id, startedAt, heartbeatAt: startedAt });
+    const lines: string[] = [];
+    const imp = this.importer(ws, cfg.savedBy, token, (l) => lines.push(`${new Date().toISOString().slice(11, 19)} ${l}`));
+    const counts = { docs: 0, created: 0, updated: 0, unchanged: 0, failed: 0, pages: 0 };
+    const progress = { listsDone: 0, listsTotal: 0, tasks: 0, step: 'Reading ClickUp Docs' };
+    const save = () => void this.db.update(schema.importJobs).set({ progress: { ...progress }, counts: { ...counts, requests: imp.counts.requests }, log: lines.slice(-100), heartbeatAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id)).catch(() => undefined);
+    const beat = setInterval(save, 5000);
+    const job = (async () => {
+      try {
+        const drive = await this.drive.client(acct);
+        const docs = await imp.listDocs(cfg.teamId);
+        counts.docs = docs.length;
+        progress.listsTotal = docs.length;
+        lines.push(`${docs.length} ClickUp Docs found (${docs.filter((d) => d.archived).length} archived).`);
+        // Where each doc sits, from the K-OS copies of ClickUp's spaces, folders and lists.
+        const [spaces, folders, lists] = await Promise.all([
+          this.db.select().from(schema.spaces).where(eq(schema.spaces.workspaceId, ws)),
+          this.db.select().from(schema.folders).where(eq(schema.folders.workspaceId, ws)),
+          this.db.select().from(schema.lists).where(eq(schema.lists.workspaceId, ws)),
+        ]);
+        const where = (p?: { id: string }) => {
+          if (!p) return { space: 'Workspace', path: 'Workspace' };
+          const e = `cu:${p.id}`;
+          const l = lists.find((x) => x.externalId === e);
+          const f = folders.find((x) => x.externalId === e) ?? (l?.folderId ? folders.find((x) => x.id === l.folderId) : undefined);
+          const sp = spaces.find((x) => x.externalId === e) ?? spaces.find((x) => x.id === (l?.spaceId ?? f?.spaceId));
+          const space = sp?.name ?? 'Workspace';
+          return { space, path: [space, f?.name, l?.name].filter(Boolean).join(' / ') };
+        };
+        const known = new Map((await this.db.select().from(schema.clickupDocs).where(eq(schema.clickupDocs.workspaceId, ws))).map((r) => [r.externalId, r]));
+        const folderFor = async (names: string[]) => {
+          let parent = acct.rootFolderId;
+          for (let i = 0; i < names.length; i++) {
+            const key = `folder:${names.slice(0, i + 1).join('/')}`;
+            let row = known.get(key);
+            if (!row?.driveId) {
+              const driveId = await drive.createFolder(names[i].replace(/\//g, '-').slice(0, 200), parent);
+              row = { id: uid('cd-'), workspaceId: ws, externalId: key, name: names[i], driveId, location: '', contentHash: null, archived: false, syncedAt: new Date().toISOString() };
+              await this.db.insert(schema.clickupDocs).values(row).onConflictDoUpdate({ target: [schema.clickupDocs.workspaceId, schema.clickupDocs.externalId], set: { driveId } });
+              known.set(key, row);
+            }
+            parent = row.driveId!;
+          }
+          return parent;
+        };
+        const { marked } = await import('marked');
+        const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+        for (const d of docs) {
+          progress.step = d.name;
+          progress.listsDone++;
+          try {
+            const pages = await imp.docPages(cfg.teamId, d.id);
+            const parts: string[] = [];
+            const walk = (ps: CuPage[], depth: number) => {
+              for (const p of ps) {
+                if (p.deleted) continue;
+                counts.pages++;
+                const only = pages.length === 1 && depth === 1 && (p.name ?? '') === d.name;
+                if (!only && p.name) parts.push(`${'#'.repeat(Math.min(depth, 6))} ${p.name}`);
+                if (p.content?.trim()) parts.push(p.content);
+                if (p.pages?.length) walk(p.pages, depth + 1);
+              }
+            };
+            walk(pages, 1);
+            const loc = where(d.parent);
+            const md = parts.join('\n\n');
+            const hash = createHash('sha256').update(`${d.name}|${loc.path}|${d.archived}|${md}`).digest('hex');
+            const prev = known.get(d.id);
+            if (prev?.driveId && prev.contentHash === hash) {
+              counts.unchanged++;
+              continue;
+            }
+            const updated = d.date_updated ? new Date(Number(d.date_updated)).toISOString().slice(0, 10) : '';
+            const html =
+              `<html><head><meta charset="utf-8"></head><body>` +
+              `<p><i>Copied from ClickUp Doc "${esc(d.name)}" in ${esc(loc.path)}${d.archived ? ' (archived in ClickUp)' : ''}${updated ? `, last changed in ClickUp on ${updated}` : ''}. K-OS updates this copy when the ClickUp Doc changes.</i></p>` +
+              (await marked.parse(md || '_This doc has no content._')) +
+              `</body></html>`;
+            const folder = await folderFor(['ClickUp Docs', d.archived ? 'Archived' : loc.space]);
+            let driveId: string;
+            try {
+              driveId = await drive.writeDoc(prev?.driveId ?? null, d.name.slice(0, 250) || 'Untitled doc', html, folder);
+            } catch (e) {
+              // The copy was removed in Drive: make a new one.
+              if (prev?.driveId && (e as { status?: number }).status === 404) driveId = await drive.writeDoc(null, d.name.slice(0, 250) || 'Untitled doc', html, folder);
+              else throw e;
+            }
+            const row = { name: d.name, driveId, location: loc.path, contentHash: hash, archived: !!d.archived, syncedAt: new Date().toISOString() };
+            await this.db
+              .insert(schema.clickupDocs)
+              .values({ id: uid('cd-'), workspaceId: ws, externalId: d.id, ...row })
+              .onConflictDoUpdate({ target: [schema.clickupDocs.workspaceId, schema.clickupDocs.externalId], set: row });
+            if (prev?.driveId) counts.updated++;
+            else counts.created++;
+          } catch (e) {
+            counts.failed++;
+            lines.push(`${d.name}: ${(e as Error).message}`);
+          }
+        }
+        clearInterval(beat);
+        lines.push(`Done: ${counts.created} new, ${counts.updated} updated, ${counts.unchanged} unchanged${counts.failed ? `, ${counts.failed} failed` : ''}.`);
+        progress.step = 'Finished';
+        await this.db.update(schema.importJobs).set({ status: 'done', counts: { ...counts, requests: imp.counts.requests }, progress, log: lines.slice(-200), finishedAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
+      } catch (e) {
+        clearInterval(beat);
+        await this.db.update(schema.importJobs).set({ status: 'failed', error: (e as Error).message, counts, log: lines.slice(-200), finishedAt: new Date().toISOString() }).where(eq(schema.importJobs.id, id));
+      }
+      this.running.delete(id);
+    })();
+    this.running.set(id, job);
+    return { id };
+  }
+
+  /**
+   * Duplicate check. The database already refuses two copies of one ClickUp item; this also looks for
+   * look-alikes: open tasks in the same list with the same name created in the same minute.
+   */
+  async duplicates(ws: string) {
+    const rows = await this.db.select({ id: schema.tasks.id, listId: schema.tasks.listId, name: schema.tasks.name, createdAt: schema.tasks.createdAt, externalId: schema.tasks.externalId, deletedAt: schema.tasks.deletedAt }).from(schema.tasks).where(eq(schema.tasks.workspaceId, ws));
+    const live = rows.filter((r) => !r.deletedAt);
+    const byExt = new Map<string, number>();
+    for (const r of live) if (r.externalId) byExt.set(r.externalId, (byExt.get(r.externalId) ?? 0) + 1);
+    const sameItem = [...byExt.values()].filter((n) => n > 1).length;
+    const look = new Map<string, string[]>();
+    for (const r of live) {
+      const k = `${r.listId}|${r.name.trim().toLowerCase()}|${r.createdAt.slice(0, 16)}`;
+      look.set(k, [...(look.get(k) ?? []), r.id]);
+    }
+    const lookAlikes = [...look.values()].filter((ids) => ids.length > 1);
+    return { tasks: live.length, sameClickUpItem: sameItem, lookAlikeGroups: lookAlikes.length, examples: lookAlikes.slice(0, 20) };
   }
 
   /** Scheduled syncs: every few minutes, start any that are due. */

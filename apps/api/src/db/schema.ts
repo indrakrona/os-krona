@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { pgTable, text, integer, boolean, jsonb, doublePrecision, timestamp, index, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core';
 import type { ChecklistItem, FieldDef, FieldValue, Status, Repeat } from '../domain/types';
 
@@ -70,7 +71,7 @@ export const spaces = pgTable('spaces', {
   externalId: text('external_id'),
   /** Archived in ClickUp: kept, hidden unless asked for. */
   archived: boolean('archived').notNull().default(false),
-});
+}, (t) => ({ external: uniqueIndex('spaces_ws_external').on(t.workspaceId, t.externalId).where(sql`external_id is not null`) }));
 
 export const folders = pgTable('folders', {
   id: text('id').primaryKey(),
@@ -82,7 +83,7 @@ export const folders = pgTable('folders', {
   position: doublePrecision('position').notNull().default(0),
   externalId: text('external_id'),
   archived: boolean('archived').notNull().default(false),
-});
+}, (t) => ({ external: uniqueIndex('folders_ws_external').on(t.workspaceId, t.externalId).where(sql`external_id is not null`) }));
 
 export const lists = pgTable(
   'lists',
@@ -99,7 +100,7 @@ export const lists = pgTable(
     externalId: text('external_id'),
     archived: boolean('archived').notNull().default(false),
   },
-  (t) => ({ space: index('lists_space').on(t.spaceId) }),
+  (t) => ({ space: index('lists_space').on(t.spaceId), external: uniqueIndex('lists_ws_external').on(t.workspaceId, t.externalId).where(sql`external_id is not null`) }),
 );
 
 export const grants = pgTable('grants', {
@@ -218,7 +219,13 @@ export const tasks = pgTable(
     /** Last time anything about the task changed (its row, comments, files, time). Clients fetch changes since then. */
     changedAt: ts('changed_at').notNull().defaultNow(),
   },
-  (t) => ({ list: index('tasks_list').on(t.listId), parent: index('tasks_parent').on(t.parentId), changed: index('tasks_ws_changed').on(t.workspaceId, t.changedAt) }),
+  (t) => ({
+    list: index('tasks_list').on(t.listId),
+    parent: index('tasks_parent').on(t.parentId),
+    changed: index('tasks_ws_changed').on(t.workspaceId, t.changedAt),
+    // One K-OS task per ClickUp task, ever: imports and syncs can never make a duplicate.
+    external: uniqueIndex('tasks_ws_external').on(t.workspaceId, t.externalId).where(sql`external_id is not null`),
+  }),
 );
 
 export const comments = pgTable(
@@ -232,7 +239,7 @@ export const comments = pgTable(
     createdAt: ts('created_at').notNull().defaultNow(),
     externalId: text('external_id'),
   },
-  (t) => ({ task: index('comments_task').on(t.taskId) }),
+  (t) => ({ task: index('comments_task').on(t.taskId), external: uniqueIndex('comments_ws_external').on(t.workspaceId, t.externalId).where(sql`external_id is not null`) }),
 );
 
 export const activity = pgTable(
@@ -269,7 +276,7 @@ export const importJobs = pgTable('import_jobs', {
   workspaceId: text('workspace_id').notNull(),
   status: text('status').notNull().$type<'running' | 'done' | 'failed' | 'interrupted'>(),
   /** import = first import from the wizard, sync = changes since the last sync, full = everything again. */
-  kind: text('kind').notNull().default('import').$type<'import' | 'sync' | 'full' | 'audit'>(),
+  kind: text('kind').notNull().default('import').$type<'import' | 'sync' | 'full' | 'audit' | 'docs'>(),
   /** Who or what started it: a person's id, or 'auto'. */
   startedBy: text('started_by'),
   progress: jsonb('progress').notNull().$type<{ listsDone: number; listsTotal: number; tasks: number; step: string }>().default({ listsDone: 0, listsTotal: 0, tasks: 0, step: '' }),
@@ -318,7 +325,7 @@ export const timeEntries = pgTable(
     externalId: text('external_id'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
-  (t) => ({ task: index('time_entries_task').on(t.taskId), member: index('time_entries_member').on(t.memberId, t.startedAt) }),
+  (t) => ({ task: index('time_entries_task').on(t.taskId), member: index('time_entries_member').on(t.memberId, t.startedAt), external: uniqueIndex('time_entries_ws_external').on(t.workspaceId, t.externalId).where(sql`external_id is not null`) }),
 );
 
 /** Files attached to tasks. Kept on the server until Google Drive has them (when Drive is connected). */
@@ -431,3 +438,23 @@ export const bulkChanges = pgTable('bulk_changes', {
   at: ts('at').notNull().defaultNow(),
   undoneAt: ts('undone_at'),
 });
+
+/** ClickUp Docs copied into Google Drive as Google Docs. */
+export const clickupDocs = pgTable(
+  'clickup_docs',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    /** The ClickUp doc id. */
+    externalId: text('external_id').notNull(),
+    name: text('name').notNull(),
+    driveId: text('drive_id'),
+    /** Where it sits in ClickUp, e.g. "CLIENTS / Hanwa". */
+    location: text('location').notNull().default(''),
+    /** A fingerprint of what was copied, to skip unchanged docs. */
+    contentHash: text('content_hash'),
+    archived: boolean('archived').notNull().default(false),
+    syncedAt: ts('synced_at'),
+  },
+  (t) => ({ external: uniqueIndex('clickup_docs_ws_external').on(t.workspaceId, t.externalId) }),
+);

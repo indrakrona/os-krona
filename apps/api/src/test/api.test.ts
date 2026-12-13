@@ -1229,3 +1229,55 @@ test('full mirror: every space, archived items hidden by default, replies, time,
   assert.equal(again.comments.length, full.comments.length);
   assert.equal(again.timeSpent, full.timeSpent);
 });
+
+test('ClickUp Docs are copied into Google Drive as Google Docs, once, and updated in place', async () => {
+  const imp = app.get(ImportService);
+  imp.fetchImpl = fakeClickUp();
+  imp.delayMs = 0;
+  const drive = app.get(DriveService);
+  const g = fakeDrive();
+  drive.fetchImpl = g.fetchImpl as never;
+  (drive as unknown as { clients: Map<string, unknown> }).clients.clear();
+  const j = await owner.post('/api/import/clickup/docs');
+  assert.equal(j.status, 200, JSON.stringify(j.body));
+  await imp.running.get(j.body.id);
+  const job = (await owner.get(`/api/import/clickup/jobs/${j.body.id}`)).body;
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(job.counts.created, 2);
+  const docs = g.byName('ClickUp Docs')!;
+  assert.ok(docs, 'a ClickUp Docs folder');
+  const guide = g.byName('Brand guide')!;
+  assert.ok(guide, 'one Google Doc per ClickUp Doc');
+  assert.match(guide.content!, /<h1>Logo<\/h1>/);
+  assert.match(guide.content!, /<strong>Coral<\/strong>/, 'formatting carries over');
+  assert.match(guide.content!, /<h2>Spacing<\/h2>/, 'sub-pages become sub-sections');
+  assert.match(guide.content!, /Copied from ClickUp Doc/);
+  assert.equal(g.items.get(g.items.get(g.byName('Old SOP')!.parents[0])!.id)!.name, 'Archived', 'archived docs go in their own folder');
+  // Again: nothing changed, nothing rewritten, no second copies.
+  const before = g.items.size;
+  const k = await owner.post('/api/import/clickup/docs');
+  await imp.running.get(k.body.id);
+  const again = (await owner.get(`/api/import/clickup/jobs/${k.body.id}`)).body;
+  assert.equal(again.counts.unchanged, 2);
+  assert.equal(g.items.size, before);
+});
+
+test('reviewed note-only lists can be closed list by list; the audit checks for duplicates', async () => {
+  const b = (await owner.get('/api/bootstrap')).body;
+  const list = b.lists.find((l: { archived?: boolean }) => !l.archived);
+  const t = (await owner.post('/api/tasks', { listId: list.id, name: 'Wifi password note', description: 'Ask IT' })).body;
+  const { schema } = await import('../db');
+  const { eq } = await import('drizzle-orm');
+  const db = (app.get(ImportService) as unknown as { db: any }).db;
+  await db.update(schema.tasks).set({ createdAt: '2025-01-01T00:00:00.000Z' }).where(eq(schema.tasks.id, t.id));
+  assert.equal((await owner.post('/api/cleanup', { kind: 'list', id: list.id, rule: 'notes', before: '2026-09-14' })).status, 400, 'not without a review');
+  assert.equal((await owner.post('/api/cleanup', { kind: 'workspace', rule: 'notes', before: '2026-09-14', reviewed: true })).status, 400, 'never workspace-wide');
+  const r = await owner.post('/api/cleanup', { kind: 'list', id: list.id, rule: 'notes', before: '2026-09-14', reviewed: true });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.ok(r.body.count >= 1);
+  const after = (await owner.get(`/api/tasks/${t.id}`)).body;
+  assert.notEqual(after.statusId, t.statusId, 'marked done');
+  assert.ok((await owner.get('/api/cleanup')).body.some((c: { label: string }) => /reviewed note-only tasks/.test(c.label)), 'recorded, so it can be undone');
+  const dup = await app.get(ImportService).duplicates(b.me.workspaceId);
+  assert.equal(dup.sameClickUpItem, 0, 'never two copies of one ClickUp task');
+});

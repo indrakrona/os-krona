@@ -302,6 +302,7 @@ export class ImportController {
   @Get('status') status(@Me() me: MemberRow) { return this.i.status(me); }
   @Post('sync') @HttpCode(200) sync(@Me() me: MemberRow, @Body() b: B) { return this.i.sync(me, b?.full === true); }
   @Post('audit') @HttpCode(200) audit(@Me() me: MemberRow) { return this.i.audit(me); }
+  @Post('docs') @HttpCode(200) docs(@Me() me: MemberRow) { return this.i.docs(me); }
   @Patch('settings') settings(@Me() me: MemberRow, @Body() b: B) { return this.i.settings(me, b); }
   @Delete('settings') disconnect(@Me() me: MemberRow) { return this.i.disconnect(me); }
 }

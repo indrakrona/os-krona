@@ -63,10 +63,25 @@ export function fakeClickUp(): Fetch {
     '/task/T3/comment': { comments: [] },
   };
   return async (url, init) => {
-    const path = url.replace('https://api.clickup.com/api/v2', '').replace(/&date_updated_gt=\d+/, '');
+    const path = url.replace('https://api.clickup.com/api/v2', '').replace(/&date_updated_gt=\d+/, '').replace('&include_markdown_description=true', '');
     const auth = init?.headers?.Authorization;
     const headers = { get: () => null };
     if (auth !== 'pk_test_123') return { ok: false, status: 401, headers, json: async () => ({}) };
+    // ClickUp Docs (API v3).
+    if (url.startsWith('https://api.clickup.com/api/v3')) {
+      const v3 = url.replace('https://api.clickup.com/api/v3', '');
+      const ok = (body: unknown) => ({ ok: true, status: 200, headers, json: async () => body });
+      if (v3.startsWith('/workspaces/900/docs?')) {
+        const archived = v3.includes('archived=true');
+        return ok({
+          docs: archived ? [{ id: 'D2', name: 'Old SOP', archived: true, parent: { id: '900', type: 7 } }] : [{ id: 'D1', name: 'Brand guide', parent: { id: 'S1', type: 4 }, date_updated: String(Date.UTC(2026, 10, 1)) }],
+          next_cursor: null,
+        });
+      }
+      if (v3.startsWith('/workspaces/900/docs/D1/pages')) return ok([{ id: 'P1', name: 'Logo', content: '# Use\n\n- **Coral** on ink\n- [site](https://krona.co.id)', pages: [{ id: 'P2', name: 'Spacing', content: 'Keep 8px.' }] }, { id: 'P3', name: 'Voice', content: 'Plain words.' }]);
+      if (v3.startsWith('/workspaces/900/docs/D2/pages')) return ok([{ id: 'P9', name: 'Old SOP', content: 'Retired.' }]);
+      return { ok: false, status: 404, headers, json: async () => ({}) };
+    }
     // Read-only audit: every task across the workspace (live, then archived), time entries, and empty archived places.
     const team = path.match(/^\/team\/900\/task\?page=(\d+)&include_closed=true&subtasks=true&archived=(true|false)/);
     if (team) {

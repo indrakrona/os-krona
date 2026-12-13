@@ -29,6 +29,23 @@ export function fakeDrive(email = 'indra@krona.co.id') {
       items.set(id, { id, name: s.name, parents: s.parents, folder: false, content: await new Response(init.body as never).text() });
       return json({ id });
     }
+    // Google Docs written from HTML (multipart: metadata, then the HTML).
+    const doc = u.pathname.match(/^\/upload\/drive\/v3\/files(?:\/([^/]+))?$/);
+    if (doc && u.searchParams.get('uploadType') === 'multipart') {
+      const parts = String(init.body).split(/--kos[a-z0-9]+/);
+      const meta = JSON.parse(parts[1].split('\r\n\r\n')[1]);
+      const html = parts[2].split('\r\n\r\n').slice(1).join('\r\n\r\n');
+      if (doc[1]) {
+        const it = items.get(decodeURIComponent(doc[1]));
+        if (!it) return json({ error: { message: 'File not found' } }, 404);
+        it.name = meta.name ?? it.name;
+        it.content = html;
+        return json({ id: it.id });
+      }
+      const id = `doc${++n}`;
+      items.set(id, { id, name: meta.name, parents: meta.parents ?? ['root'], folder: false, content: html });
+      return json({ id });
+    }
     if (u.pathname === '/upload/drive/v3/files' && method === 'POST') {
       const meta = JSON.parse(String(init.body));
       const path = `/session/${++n}`;
