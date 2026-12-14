@@ -56,7 +56,9 @@ export class ImportService implements OnModuleInit, OnModuleDestroy {
 
   private importer(ws: string, actorId: string, token: string, onLog?: (l: string) => void) {
     if (!/^pk_[A-Za-z0-9_]+$/.test(token)) throw bad('Paste a ClickUp personal API token. It starts with pk_');
-    return new ClickUpImporter(this.db, ws, actorId, token, onLog, this.fetchImpl, this.delayMs, config().tz);
+    const imp = new ClickUpImporter(this.db, ws, actorId, token, onLog, this.fetchImpl, this.delayMs, config().tz);
+    if (!this.delayMs) imp.retryWaitsMs = [0, 0, 0]; // tests
+    return imp;
   }
 
   async preview(me: MemberRow, token: unknown) {

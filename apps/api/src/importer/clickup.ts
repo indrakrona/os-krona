@@ -103,20 +103,39 @@ export class ClickUpImporter {
     private tz = 'Asia/Jakarta',
   ) {}
 
+  /** Waits before retrying after a dropped connection or a ClickUp hiccup: about 10 minutes in all. */
+  retryWaitsMs = [5_000, 15_000, 30_000, 60_000, 120_000, 180_000, 240_000];
+
   private async get<T>(path: string, base = API): Promise<T> {
-    for (let attempt = 0; attempt < 6; attempt++) {
+    let limited = 0;
+    let trouble = 0;
+    const where = path.split('?')[0];
+    for (;;) {
       this.counts.requests++;
       let res;
       try {
         res = await this.fetchImpl(base + path, { headers: { Authorization: this.token, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30_000) });
       } catch {
-        throw new Error('K-OS could not reach ClickUp. Check that this server can open api.clickup.com.');
+        // A dropped connection or a timeout: wait and try again, so a short outage cannot end a long sync.
+        const wait = this.retryWaitsMs[trouble++];
+        if (wait === undefined) throw new Error('K-OS could not reach ClickUp for about 10 minutes. Check that this server can open api.clickup.com, then run the sync again: it carries on where it stopped.');
+        this.log(`Could not reach ClickUp on ${where}, trying again in ${Math.round(wait / 1000)} s`);
+        await sleep(wait);
+        continue;
       }
       if (res.status === 429) {
+        if (++limited > 6) throw new Error(`ClickUp kept rate-limiting ${where}`);
         const reset = Number(res.headers.get('x-ratelimit-reset'));
         const wait = reset ? Math.max(1000, reset * 1000 - Date.now()) : 60_000;
-        this.log(`ClickUp rate limit reached on ${path.split('?')[0]}, waiting ${Math.round(wait / 1000)} s`);
+        this.log(`ClickUp rate limit reached on ${where}, waiting ${Math.round(wait / 1000)} s`);
         await sleep(Math.min(wait, 70_000));
+        continue;
+      }
+      if (res.status >= 500) {
+        const wait = this.retryWaitsMs[trouble++];
+        if (wait === undefined) throw new Error(`ClickUp kept answering ${res.status} for ${where}`);
+        this.log(`ClickUp answered ${res.status} on ${where}, trying again in ${Math.round(wait / 1000)} s`);
+        await sleep(wait);
         continue;
       }
       if (res.status === 401) throw new Error('ClickUp refused the token. Check it is a valid personal API token (starts with pk_).');
@@ -124,7 +143,6 @@ export class ClickUpImporter {
       if (this.delayMs) await sleep(this.delayMs);
       return (await res.json()) as T;
     }
-    throw new Error(`ClickUp kept rate-limiting ${path}`);
   }
 
   /** Workspaces (teams) and their spaces, for the admin to choose what to import. */

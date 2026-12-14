@@ -1432,3 +1432,24 @@ test('webhooks: signed deliveries for task events, only what the maker can see, 
   assert.equal((await owner.del(`/api/v1/webhooks/${w.body.id}`)).status, 200);
   hooks.allowPrivate = false;
 });
+
+test('a dropped connection to ClickUp is retried, not the end of the sync', async () => {
+  const imp = app.get(ImportService);
+  const real = fakeClickUp();
+  let drops = 0;
+  imp.fetchImpl = (async (url: string, init: unknown) => {
+    if (drops < 2 && String(url).includes('/list/')) {
+      drops++;
+      throw new TypeError('fetch failed');
+    }
+    return (real as (u: string, i: unknown) => Promise<unknown>)(url, init);
+  }) as never;
+  imp.delayMs = 0;
+  const j = await owner.post('/api/import/clickup/sync', {});
+  assert.equal(j.status, 200, JSON.stringify(j.body));
+  await imp.running.get(j.body.id);
+  const job = (await owner.get(`/api/import/clickup/jobs/${j.body.id}`)).body;
+  assert.equal(drops, 2);
+  assert.equal(job.status, 'done', job.error);
+  assert.ok(job.log.some((l: string) => /Could not reach ClickUp/.test(l)));
+});
