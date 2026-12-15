@@ -21,6 +21,7 @@ import { InboxView } from './components/InboxView';
 import { TaskPanel } from './components/TaskPanel';
 import { SearchPalette } from './components/SearchPalette';
 import { Dialogs } from './components/Dialogs';
+import { ProjectsView, ProjectView } from './components/ProjectsView';
 
 function routeToHash(r: Route): string {
   return 'id' in r ? `${r.kind}-${r.id}` : r.kind;
@@ -29,12 +30,12 @@ function routeToHash(r: Route): string {
 function hashToRoute(h: string): Route | null {
   const v = h.replace(/^#/, '');
   if (!v) return null;
-  if (v === 'home' || v === 'mytasks' || v === 'company' || v === 'settings' || v === 'inbox' || v === 'everything' || v === 'people' || v === 'import' || v === 'drive') return { kind: v };
+  if (v === 'home' || v === 'mytasks' || v === 'company' || v === 'settings' || v === 'inbox' || v === 'everything' || v === 'people' || v === 'import' || v === 'drive' || v === 'projects') return { kind: v };
   const i = v.indexOf('-');
   if (i < 0) return null;
   const kind = v.slice(0, i);
   const id = v.slice(i + 1);
-  if (kind === 'space' || kind === 'folder' || kind === 'list') return { kind, id };
+  if (kind === 'space' || kind === 'folder' || kind === 'list' || kind === 'project') return { kind, id };
   return null;
 }
 
@@ -170,7 +171,7 @@ export function App() {
       <UpdateBar />
       <Sidebar />
       <main className="main">
-        {route.kind === 'home' ? (SERVER && !previewing ? <PersonalDashboard /> : <MyTasksView />) : route.kind === 'mytasks' ? <MyTasksView /> : route.kind === 'company' ? <CompanyDashboard /> : route.kind === 'settings' ? <SettingsView /> : route.kind === 'inbox' ? <InboxView /> : route.kind === 'people' ? <PeopleView /> : route.kind === 'import' ? <ImportView /> : route.kind === 'drive' ? <DriveView /> : <LocationView route={route} />}
+        {route.kind === 'home' ? (SERVER && !previewing ? <PersonalDashboard /> : <MyTasksView />) : route.kind === 'mytasks' ? <MyTasksView /> : route.kind === 'company' ? <CompanyDashboard /> : route.kind === 'settings' ? <SettingsView /> : route.kind === 'inbox' ? <InboxView /> : route.kind === 'people' ? <PeopleView /> : route.kind === 'import' ? <ImportView /> : route.kind === 'drive' ? <DriveView /> : route.kind === 'projects' ? <ProjectsView /> : route.kind === 'project' ? <ProjectView key={route.id} id={route.id} /> : <LocationView route={route} />}
         <Tray />
       </main>
       <TaskPanel />

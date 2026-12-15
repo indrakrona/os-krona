@@ -62,6 +62,25 @@ For a server-side rehearsal without the browser: `CLICKUP_TOKEN=pk_... node apps
 
 Sharing levels per space, folder or list: Can view, Can comment, Can edit, Full access. A grant on a space covers what is inside it unless something inside is private. A private item needs its own grant. Owners and admins always see everything. The server checks every read, write and live update the same way.
 
+## Client projects
+
+**Client projects** in the sidebar is where BD hands a signed deal to the executing team.
+
+1. BD (or management) starts a project from the signed quotation: client, period, kickoff date, executing lead, quote number, version and amount before VAT.
+2. BD writes the brief (scope, deliverables, KPI targets, roles, what the client must provide, links), chooses the executing teams and their leads, then hands it over.
+3. Each team lead confirms the handover. There is no reject: a lead who is short of people raises a resource gap. When every team has confirmed (or is marked not needed), the project is running.
+4. The budget lines follow the COS blocks: team deployment, variable cost, fixed / operational cost, indirect roles. BD drafts them from the COS, or the executing lead drafts them from the quotation. Someone submits; an owner or admin approves and the budget locks.
+
+| Who | Sees |
+| --- | --- |
+| Owners and admins | Every project, the quotation price and planned margin. Only they approve budgets and choose who sees money. |
+| People on the money list (**Who sees money**: Finance, BD) | Every project, prices and margin. They can start projects. |
+| A project's BD lead | That project, with its price. |
+| Its executing lead and team leads | That project and its budget lines, never the price or margin. |
+| Other members | Nothing. Guests never see client projects. |
+
+Every change is kept in the project's History. Amounts are whole rupiah; "4.500.000" and "4,500,000" both read as 4,500,000.
+
 ## Notifications
 
 - Inbox items, live, when someone assigns you, mentions you with `@Name`, comments on, changes the status of, or moves the due date of a task you watch.

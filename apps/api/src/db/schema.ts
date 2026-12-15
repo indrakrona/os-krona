@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
-import { pgTable, text, integer, boolean, jsonb, doublePrecision, timestamp, index, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core';
-import type { ChecklistItem, FieldDef, FieldValue, Status, Repeat } from '../domain/types';
+import { pgTable, text, integer, bigint, boolean, jsonb, doublePrecision, timestamp, index, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core';
+import type { ChecklistItem, FieldDef, FieldValue, Status, Repeat, Brief } from '../domain/types';
 
 const ts = (n: string) => timestamp(n, { withTimezone: true, mode: 'string' });
 
@@ -513,3 +513,106 @@ export const webhookDeliveries = pgTable('webhook_deliveries', {
   createdAt: ts('created_at').notNull().defaultNow(),
   deliveredAt: ts('delivered_at'),
 });
+
+/* ---------- Client projects: handover from BD, kickoff, budget ---------- */
+
+/** Who may see quotation prices and margins, besides owners and admins (Finance, BD leads). */
+export const projectSettings = pgTable('project_settings', {
+  workspaceId: text('workspace_id').primaryKey(),
+  moneyViewers: jsonb('money_viewers').notNull().$type<string[]>().default([]),
+});
+
+export const projects = pgTable(
+  'projects',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    client: text('client').notNull(),
+    name: text('name').notNull(),
+    kind: text('kind').notNull().$type<'retainer' | 'oneoff'>(),
+    stage: text('stage').notNull().default('brief').$type<'brief' | 'kickoff' | 'running' | 'closed'>(),
+    /** First month, YYYY-MM. */
+    startMonth: text('start_month').notNull(),
+    months: integer('months').notNull().default(1),
+    kickoffDate: text('kickoff_date'),
+    bdLeadId: text('bd_lead_id'),
+    execLeadId: text('exec_lead_id'),
+    spaceId: text('space_id'),
+    quoteNo: text('quote_no').notNull().default(''),
+    quoteVersion: text('quote_version').notNull().default(''),
+    quoteDate: text('quote_date').notNull().default(''),
+    /** Rupiah before VAT. */
+    quoteAmount: bigint('quote_amount', { mode: 'number' }).notNull().default(0),
+    vatRate: doublePrecision('vat_rate').notNull().default(11),
+    brief: jsonb('brief').notNull().$type<Brief>(),
+    budgetStatus: text('budget_status').notNull().default('draft').$type<'draft' | 'submitted' | 'locked'>(),
+    budgetSource: text('budget_source').notNull().default('cos').$type<'cos' | 'exec'>(),
+    budgetNote: text('budget_note').notNull().default(''),
+    budgetSubmittedBy: text('budget_submitted_by'),
+    budgetApprovedBy: text('budget_approved_by'),
+    budgetApprovedAt: ts('budget_approved_at'),
+    createdBy: text('created_by').notNull(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => ({ ws: index('projects_ws').on(t.workspaceId), quote: uniqueIndex('projects_ws_quote').on(t.workspaceId, t.quoteNo, t.quoteVersion).where(sql`quote_no <> ''`) }),
+);
+
+export const projectTeams = pgTable(
+  'project_teams',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    team: text('team').notNull(),
+    leadId: text('lead_id'),
+    status: text('status').notNull().default('pending').$type<'pending' | 'confirmed' | 'na'>(),
+    confirmedBy: text('confirmed_by'),
+    confirmedAt: ts('confirmed_at'),
+    position: integer('position').notNull().default(0),
+  },
+  (t) => ({ project: index('project_teams_project').on(t.projectId) }),
+);
+
+export const projectGaps = pgTable(
+  'project_gaps',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    role: text('role').notNull(),
+    plan: text('plan').notNull().default(''),
+    status: text('status').notNull().default('open').$type<'open' | 'closed'>(),
+    raisedBy: text('raised_by').notNull(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    closedAt: ts('closed_at'),
+  },
+  (t) => ({ project: index('project_gaps_project').on(t.projectId) }),
+);
+
+export const budgetLines = pgTable(
+  'budget_lines',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    block: text('block').notNull().$type<'team' | 'variable' | 'fixed' | 'indirect'>(),
+    team: text('team').notNull().default(''),
+    item: text('item').notNull(),
+    unitCost: bigint('unit_cost', { mode: 'number' }).notNull().default(0),
+    qty: doublePrecision('qty').notNull().default(1),
+    unit: text('unit').notNull().default(''),
+    position: integer('position').notNull().default(0),
+  },
+  (t) => ({ project: index('budget_lines_project').on(t.projectId) }),
+);
+
+/** Every change to a project, its kickoff and its budget: who did what, when. */
+export const projectEvents = pgTable(
+  'project_events',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    actorId: text('actor_id').notNull(),
+    action: text('action').notNull(),
+    detail: jsonb('detail').$type<Record<string, unknown>>(),
+    at: ts('at').notNull().defaultNow(),
+  },
+  (t) => ({ project: index('project_events_project_at').on(t.projectId, t.at) }),
+);

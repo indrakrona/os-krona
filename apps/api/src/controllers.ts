@@ -23,6 +23,7 @@ import { uid } from './domain/logic';
 import type { LocType } from './core/access.service';
 import { OAuthService } from './mcp/oauth';
 import { CleanupService } from './core/cleanup.service';
+import { ProjectsService } from './core/projects.service';
 
 type B = Record<string, unknown>;
 
@@ -494,4 +495,25 @@ export class CleanupController {
   @Post('notes') @HttpCode(200) notes(@Me() me: MemberRow, @Body() b: B) { return this.c.notes(me, b); }
   @Post() run(@Me() me: MemberRow, @Body() b: B) { return this.c.run(me, b); }
   @Post(':id/undo') @HttpCode(200) undo(@Me() me: MemberRow, @Param('id') id: string) { return this.c.undo(me, str(id, 64)); }
+}
+
+@Controller('api/projects')
+export class ProjectsController {
+  constructor(private p: ProjectsService) {}
+  @Get() list(@Me() me: MemberRow) { return this.p.list(me); }
+  @Post() create(@Me() me: MemberRow, @Body() b: B) { return this.p.create(me, b); }
+  @Get('settings') settings(@Me() me: MemberRow) { return this.p.settings(me); }
+  @Put('settings') setSettings(@Me() me: MemberRow, @Body() b: B) { return this.p.setSettings(me, b); }
+  @Get(':id') one(@Me() me: MemberRow, @Param('id') id: string) { return this.p.get(me, id); }
+  @Patch(':id') update(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.update(me, id, b); }
+  @Delete(':id') remove(@Me() me: MemberRow, @Param('id') id: string) { return this.p.remove(me, id); }
+  @Post(':id/ready') @HttpCode(200) ready(@Me() me: MemberRow, @Param('id') id: string) { return this.p.ready(me, id); }
+  @Put(':id/teams') teams(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.setTeams(me, id, b.teams); }
+  @Post(':id/teams/:teamId/confirm') @HttpCode(200) confirm(@Me() me: MemberRow, @Param('id') id: string, @Param('teamId') teamId: string) { return this.p.confirm(me, id, teamId); }
+  @Post(':id/gaps') addGap(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.addGap(me, id, b); }
+  @Patch(':id/gaps/:gapId') updateGap(@Me() me: MemberRow, @Param('id') id: string, @Param('gapId') gapId: string, @Body() b: B) { return this.p.updateGap(me, id, gapId, b); }
+  @Put(':id/lines') lines(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.setLines(me, id, b.lines); }
+  @Post(':id/budget/submit') @HttpCode(200) submit(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.submitBudget(me, id, b); }
+  @Post(':id/budget/approve') @HttpCode(200) approve(@Me() me: MemberRow, @Param('id') id: string) { return this.p.approveBudget(me, id); }
+  @Post(':id/budget/return') @HttpCode(200) giveBack(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.returnBudget(me, id, b); }
 }

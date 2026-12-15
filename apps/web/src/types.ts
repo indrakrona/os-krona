@@ -176,6 +176,8 @@ export type Route =
   | { kind: 'people' }
   | { kind: 'import' }
   | { kind: 'drive' }
+  | { kind: 'projects' }
+  | { kind: 'project'; id: string }
   | { kind: 'space'; id: string }
   | { kind: 'folder'; id: string }
   | { kind: 'list'; id: string };
@@ -236,4 +238,119 @@ export interface Prefs {
   spaceOrder: string[];
   /** Task ids pinned to the tray at the bottom of the screen. */
   tray: string[];
+}
+
+/* ---------- Client projects: handover from BD, kickoff, budget ---------- */
+
+export type ProjectKind = 'retainer' | 'oneoff';
+export type ProjectStage = 'brief' | 'kickoff' | 'running' | 'closed';
+export type BudgetStatus = 'draft' | 'submitted' | 'locked';
+export type BudgetBlock = 'team' | 'variable' | 'fixed' | 'indirect';
+
+export interface BriefDeliverable {
+  id: string;
+  item: string;
+  /** Free text so "Up to 2" or "1 each" fit. */
+  perMonth: string;
+  total: string;
+}
+export interface BriefKpi {
+  id: string;
+  metric: string;
+  now: string;
+  target: string;
+}
+export interface BriefRole {
+  id: string;
+  role: string;
+  person: string;
+}
+export interface BriefCheck {
+  id: string;
+  item: string;
+  done: boolean;
+}
+export interface BriefLink {
+  id: string;
+  label: string;
+  url: string;
+}
+export interface Brief {
+  scope: string;
+  deliverables: BriefDeliverable[];
+  kpis: BriefKpi[];
+  roles: BriefRole[];
+  checklist: BriefCheck[];
+  links: BriefLink[];
+}
+
+/** One executing team's confirmation at kickoff. Teams cannot reject; they raise gaps. */
+export interface KickoffTeam {
+  id: string;
+  team: string;
+  leadId: string | null;
+  status: 'pending' | 'confirmed' | 'na';
+  confirmedBy: string | null;
+  confirmedAt: string | null;
+}
+
+export interface ResourceGap {
+  id: string;
+  role: string;
+  plan: string;
+  status: 'open' | 'closed';
+  raisedBy: string;
+  createdAt: string;
+  closedAt: string | null;
+}
+
+export interface BudgetLine {
+  id: string;
+  block: BudgetBlock;
+  team: string;
+  item: string;
+  /** Rupiah, whole numbers. */
+  unitCost: number;
+  qty: number;
+  unit: string;
+  planned: number;
+  /** Work orders issued. Always 0 until work orders arrive. */
+  committed: number;
+  actual: number;
+  remaining: number;
+}
+
+export interface ProjectSummary {
+  id: string;
+  client: string;
+  name: string;
+  kind: ProjectKind;
+  stage: ProjectStage;
+  startMonth: string;
+  months: number;
+  kickoffDate: string | null;
+  budgetStatus: BudgetStatus;
+  openGaps: number;
+  confirmed: number;
+  teams: number;
+}
+
+export interface Project extends ProjectSummary {
+  bdLeadId: string | null;
+  execLeadId: string | null;
+  spaceId: string | null;
+  brief: Brief;
+  kickoff: KickoffTeam[];
+  gaps: ResourceGap[];
+  lines: BudgetLine[];
+  budgetSource: 'cos' | 'exec';
+  budgetNote: string;
+  budgetSubmittedBy: string | null;
+  budgetApprovedBy: string | null;
+  budgetApprovedAt: string | null;
+  /** Only for people who may see money (owners, admins, people on the money list). */
+  quote?: { number: string; version: string; date: string; amount: number; vatRate: number };
+  /** What this person may do here. */
+  can: { editBrief: boolean; seeMoney: boolean; editBudget: boolean; approveBudget: boolean; confirmFor: string[] };
+  events: { id: string; actorId: string; action: string; at: string }[];
 }

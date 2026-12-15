@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react';
-import { Archive, ArrowDown, ArrowUp, ChevronRight, ChevronsUpDown, Folder as FolderIcon, Home, Inbox, Layers, Lock, MoreHorizontal, Plus, Search, Star, RotateCcw, Users, Download, LogOut, WifiOff, HardDrive, ListChecks, BarChart3, UserRound } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, ChevronRight, ChevronsUpDown, Folder as FolderIcon, Home, Inbox, Layers, Lock, MoreHorizontal, Plus, Search, Star, RotateCcw, Users, Download, LogOut, WifiOff, HardDrive, ListChecks, BarChart3, UserRound, Briefcase } from 'lucide-react';
 import { useStore, useMe, isAdmin, levelOf, can } from '../store';
 import { SERVER, post } from '../lib/api';
 import { useDialog } from './Dialogs';
@@ -134,6 +134,11 @@ export function Sidebar() {
           <button className={cx('nav-item', s.route.kind === 'everything' && 'is-on')} onClick={() => go({ kind: 'everything' })}>
             <Layers className="ic" /> Everything
           </button>
+          {SERVER && me.role !== 'guest' && !s.previewAs && (
+            <button className={cx('nav-item', (s.route.kind === 'projects' || s.route.kind === 'project') && 'is-on')} onClick={() => go({ kind: 'projects' })}>
+              <Briefcase className="ic" /> Client projects
+            </button>
+          )}
           {SERVER && me.role === 'owner' && (
             <button className={cx('nav-item', s.route.kind === 'company' && 'is-on')} onClick={() => go({ kind: 'company' })}>
               <BarChart3 className="ic" /> Company

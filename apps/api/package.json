@@ -7,7 +7,7 @@
     "start": "node dist/main.js",
     "dev": "tsc -p tsconfig.json && node dist/main.js",
     "db:generate": "drizzle-kit generate",
-    "test": "tsc -p tsconfig.json && node --test --test-concurrency=1 dist/test/api.test.js",
+    "test": "tsc -p tsconfig.json && node --test --test-concurrency=1 dist/test/api.test.js dist/test/projects.test.js",
     "import:clickup": "node dist/importer/cli.js"
   },
   "dependencies": {
