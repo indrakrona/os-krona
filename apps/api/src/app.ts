@@ -26,7 +26,7 @@ import { WorkspaceService } from './core/workspace.service';
 import { PeopleService } from './core/people.service';
 import { DigestService } from './core/digest.service';
 import { ImportService } from './importer/import.service';
-import { AttachmentsController, AuthController, DashboardController, DriveController, TimeController, AccessController, ImportController, StructureController, TasksController, WorkspaceController, ConnectionsController, CleanupController } from './controllers';
+import { AttachmentsController, AuthController, DashboardController, DriveController, TimeController, AccessController, ImportController, StructureController, TasksController, WorkspaceController, ConnectionsController, CleanupController, ProjectsController } from './controllers';
 import { AttachmentsService } from './core/attachments.service';
 import { TimeService } from './core/time.service';
 import { AccessAdminService } from './core/access-admin.service';
@@ -35,6 +35,7 @@ import { DashboardService } from './core/dashboard.service';
 import { DriveService } from './drive/drive.service';
 import { OAuthService } from './mcp/oauth';
 import { CleanupService } from './core/cleanup.service';
+import { ProjectsService } from './core/projects.service';
 import { mountMcp } from './mcp/routes';
 
 @Module({})
@@ -42,7 +43,7 @@ class AppModule {
   static with(db: DB): DynamicModule {
     return {
       module: AppModule,
-      controllers: [AuthController, WorkspaceController, StructureController, TasksController, ImportController, AttachmentsController, DriveController, TimeController, DashboardController, AccessController, ConnectionsController, CleanupController, ApiV1Controller, ApiKeysController, ApiDocsController],
+      controllers: [AuthController, WorkspaceController, StructureController, TasksController, ImportController, AttachmentsController, DriveController, TimeController, DashboardController, AccessController, ConnectionsController, CleanupController, ProjectsController, ApiV1Controller, ApiKeysController, ApiDocsController],
       providers: [
         { provide: DB_TOKEN, useFactory: () => db },
         { provide: APP_GUARD, useClass: AuthGuard },
@@ -66,6 +67,7 @@ class AppModule {
         DashboardService,
         OAuthService,
         CleanupService,
+        ProjectsService,
         ApiKeysService,
         WebhooksService,
         ApiV1Service,
