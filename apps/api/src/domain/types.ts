@@ -242,6 +242,10 @@ export interface Prefs {
 
 /* ---------- Client projects: handover from BD, kickoff, budget ---------- */
 
+/** Krona's divisions. Each person belongs to one; the people pickers in client projects follow them. */
+export const DIVISIONS = ['Management', 'Business Development', 'Project Management', 'Account Management', 'Creative', 'Social Media', 'Advertising', 'KOL', 'SEO', 'IT', 'Finance', 'HR'] as const;
+export type Division = (typeof DIVISIONS)[number];
+
 export type ProjectKind = 'retainer' | 'oneoff';
 export type ProjectStage = 'brief' | 'kickoff' | 'running' | 'closed';
 export type BudgetStatus = 'draft' | 'submitted' | 'locked';
@@ -351,6 +355,20 @@ export interface Project extends ProjectSummary {
   /** Only for people who may see money (owners, admins, people on the money list). */
   quote?: { number: string; version: string; date: string; amount: number; vatRate: number };
   /** What this person may do here. */
-  can: { editBrief: boolean; seeMoney: boolean; editBudget: boolean; approveBudget: boolean; confirmFor: string[] };
+  can: { editBrief: boolean; seeMoney: boolean; editBudget: boolean; approveBudget: boolean; admin: boolean; confirmFor: string[] };
   events: { id: string; actorId: string; action: string; at: string }[];
+}
+
+/** A COS read from a spreadsheet, before anyone saves it as the draft budget. */
+export interface CosPreview {
+  fileName: string;
+  sheets: string[];
+  sheet: string;
+  quoteNo: string;
+  brand: string;
+  /** The revenue the COS was made for (with VAT). Only for people who may see money. */
+  revenue: number | null;
+  lines: { block: BudgetBlock; team: string; item: string; unitCost: number; qty: number; unit: string; planned: number }[];
+  totals: Record<BudgetBlock, number>;
+  warnings: string[];
 }

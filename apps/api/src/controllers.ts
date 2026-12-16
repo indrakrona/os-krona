@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { diskStorage, memoryStorage } from 'multer';
 import type { Request, Response } from 'express';
 import { Me, Public, bad, fail, str, type MemberRow } from './core/base';
 import { AuthService, COOKIE, tokenHash } from './core/auth.service';
@@ -512,7 +512,12 @@ export class ProjectsController {
   @Post(':id/teams/:teamId/confirm') @HttpCode(200) confirm(@Me() me: MemberRow, @Param('id') id: string, @Param('teamId') teamId: string) { return this.p.confirm(me, id, teamId); }
   @Post(':id/gaps') addGap(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.addGap(me, id, b); }
   @Patch(':id/gaps/:gapId') updateGap(@Me() me: MemberRow, @Param('id') id: string, @Param('gapId') gapId: string, @Body() b: B) { return this.p.updateGap(me, id, gapId, b); }
-  @Put(':id/lines') lines(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.setLines(me, id, b.lines); }
+  @Put(':id/lines') lines(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.setLines(me, id, b.lines, b.source); }
+  /** Read a COS: an uploaded .xlsx (field "file") or { url } of a Google Sheet. Returns the lines to check; saves nothing. */
+  @Post(':id/cos') @HttpCode(200)
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1 } }))
+  cos(@Me() me: MemberRow, @Param('id') id: string, @UploadedFile() file: { buffer: Buffer; originalname: string } | undefined, @Body() b: B) { return this.p.previewCos(me, id, { file, url: b.url, sheet: b.sheet }); }
+  @Post(':id/budget/unlock') @HttpCode(200) unlock(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.unlockBudget(me, id, b); }
   @Post(':id/budget/submit') @HttpCode(200) submit(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.submitBudget(me, id, b); }
   @Post(':id/budget/approve') @HttpCode(200) approve(@Me() me: MemberRow, @Param('id') id: string) { return this.p.approveBudget(me, id); }
   @Post(':id/budget/return') @HttpCode(200) giveBack(@Me() me: MemberRow, @Param('id') id: string, @Body() b: B) { return this.p.returnBudget(me, id, b); }

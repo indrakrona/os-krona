@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Briefcase, Check, Plus, Trash2, Lock, ExternalLink } from 'lucide-react';
+import { Briefcase, Check, Plus, Trash2, Lock, ExternalLink, Upload, Users, AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import { useStore, useMe } from '../store';
 import { del, get, patch, post, put } from '../lib/api';
 import { TopShell } from './LocationView';
 import { Modal } from './ui';
 import { cx } from '../lib/util';
-import type { Brief, BudgetBlock, BudgetLine, Project, ProjectSummary } from '../types';
+import { DIVISIONS } from '../types';
+import type { Brief, BudgetBlock, BudgetLine, CosPreview, Project, ProjectSummary } from '../types';
 
 /* ---------- small helpers ---------- */
 
@@ -51,22 +52,58 @@ function Tag({ tone, children }: { tone: string; children: ReactNode }) {
   return <span className={cx('pj-tag', `pj-tag--${tone}`)}>{children}</span>;
 }
 
+/** Everyone who can be put on a project: members and guests (many of the team are guests), not removed people. */
 function usePeople() {
   const members = useStore((s) => s.members);
-  return useMemo(() => members.filter((m) => m.role !== 'guest' && m.status !== 'removed').sort((a, b) => a.name.localeCompare(b.name)), [members]);
+  return useMemo(() => members.filter((m) => m.status !== 'removed').sort((a, b) => a.name.localeCompare(b.name)), [members]);
 }
+
+/** Who is in which division. Read once from the projects list and shared by every picker. */
+let divisionCache: Record<string, string> | null = null;
+let divisionWait: Promise<Record<string, string>> | null = null;
+const divisionListeners = new Set<(d: Record<string, string>) => void>();
+function setDivisionCache(d: Record<string, string>) {
+  divisionCache = d;
+  divisionListeners.forEach((fn) => fn(d));
+}
+function useDivisions() {
+  const [d, setD] = useState<Record<string, string>>(divisionCache ?? {});
+  useEffect(() => {
+    divisionListeners.add(setD);
+    if (!divisionCache) {
+      divisionWait ??= get<{ divisions: Record<string, string> }>('/api/projects').then((r) => r.divisions ?? {}, () => ({}));
+      void divisionWait.then((x) => { divisionWait = null; setDivisionCache(x); });
+    }
+    return () => void divisionListeners.delete(setD);
+  }, []);
+  return d;
+}
+
+/** The pickers: BD lead from Business Development, executing lead from Project and Account Management. */
+const BD_DIVISIONS = ['Business Development'];
+const LEAD_DIVISIONS = ['Project Management', 'Account Management'];
+const teamDivisions = (team: string) => {
+  const d = DIVISIONS.find((x) => x.toLowerCase() === team.trim().toLowerCase());
+  return d ? [d] : undefined;
+};
 function useName() {
   const members = useStore((s) => s.members);
   return (id: string | null | undefined) => (id ? members.find((m) => m.id === id)?.name ?? 'Someone' : '—');
 }
 
-function PersonSelect({ value, onChange, label, empty = 'Nobody yet' }: { value: string | null; onChange: (v: string | null) => void; label: string; empty?: string }) {
+function PersonSelect({ value, onChange, label, empty = 'Nobody yet', divisions }: { value: string | null; onChange: (v: string | null) => void; label: string; empty?: string; divisions?: string[] }) {
   const people = usePeople();
+  const div = useDivisions();
+  // Only people in these divisions; if nobody has been put in them yet, everyone, so the picker is never empty.
+  const inDiv = divisions ? people.filter((m) => divisions.includes(div[m.id] ?? '')) : people;
+  const list = inDiv.length ? inDiv : people;
+  const current = value && !list.some((m) => m.id === value) ? people.find((m) => m.id === value) : undefined;
   return (
     <select aria-label={label} value={value ?? ''} onChange={(e) => onChange(e.target.value || null)}>
       <option value="">{empty}</option>
-      {people.map((m) => (
-        <option key={m.id} value={m.id}>{m.name}</option>
+      {current && <option value={current.id}>{current.name}</option>}
+      {list.map((m) => (
+        <option key={m.id} value={m.id}>{m.name}{m.role === 'guest' ? ' (guest)' : ''}</option>
       ))}
     </select>
   );
@@ -78,6 +115,7 @@ interface ListResult {
   projects: ProjectSummary[];
   canCreate: boolean;
   canManageMoneyList: boolean;
+  divisions: Record<string, string>;
 }
 
 export function ProjectsView() {
@@ -86,7 +124,15 @@ export function ProjectsView() {
   const [err, setErr] = useState('');
   const [creating, setCreating] = useState(false);
   const [money, setMoney] = useState(false);
-  const load = () => get<ListResult>('/api/projects').then(setData, (e) => setErr((e as Error).message));
+  const [divs, setDivs] = useState(false);
+  const load = () =>
+    get<ListResult>('/api/projects').then(
+      (r) => {
+        setData(r);
+        setDivisionCache(r.divisions ?? {});
+      },
+      (e) => setErr((e as Error).message),
+    );
   useEffect(() => {
     void load();
   }, []);
@@ -98,6 +144,7 @@ export function ProjectsView() {
         title="Client projects"
         actions={
           <>
+            {data?.canManageMoneyList && <button className="btn btn--quiet" onClick={() => setDivs(true)}><Users className="ic" /> Divisions</button>}
             {data?.canManageMoneyList && <button className="btn btn--quiet" onClick={() => setMoney(true)}><Lock className="ic" /> Who sees money</button>}
             {data?.canCreate && <button className="btn btn--primary" onClick={() => setCreating(true)}><Plus className="ic" /> New project</button>}
           </>
@@ -153,6 +200,7 @@ export function ProjectsView() {
       </div>
       {creating && <NewProject onClose={() => setCreating(false)} onDone={(id) => { setCreating(false); s.navigate({ kind: 'project', id }); }} />}
       {money && <MoneyList onClose={() => setMoney(false)} />}
+      {divs && <Divisions onClose={() => { setDivs(false); void load(); }} />}
     </>
   );
 }
@@ -209,7 +257,7 @@ function NewProject({ onClose, onDone }: { onClose: () => void; onDone: (id: str
               <option value="oneoff">One-off project</option>
             </select>
           </label>
-          <label className="fl"><span>Executing lead</span><PersonSelect label="Executing lead" value={f.execLeadId} onChange={set('execLeadId')} /></label>
+          <label className="fl"><span>Executing lead</span><PersonSelect label="Executing lead" divisions={LEAD_DIVISIONS} value={f.execLeadId} onChange={set('execLeadId')} /></label>
         </div>
         <div className="row3">
           <label className="fl"><span>Start month</span><input type="month" value={f.startMonth} onChange={(e) => set('startMonth')(e.target.value)} /></label>
@@ -273,6 +321,62 @@ function MoneyList({ onClose }: { onClose: () => void }) {
                 {m.title ? <span className="muted"> · {m.title}</span> : null}
               </label>
             ))}
+      </div>
+    </Modal>
+  );
+}
+
+function Divisions({ onClose }: { onClose: () => void }) {
+  const s = useStore();
+  const people = usePeople();
+  const [map, setMap] = useState<Record<string, string> | null>(null);
+  const [q, setQ] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    get<{ divisions: Record<string, string> }>('/api/projects/settings').then((r) => setMap(r.divisions ?? {}), (e) => setErr((e as Error).message));
+  }, []);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await put<{ divisions: Record<string, string> }>('/api/projects/settings', { divisions: map });
+      setDivisionCache(r.divisions);
+      s.toast('Divisions saved');
+      onClose();
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  };
+  const shown = people.filter((m) => !q.trim() || m.name.toLowerCase().includes(q.trim().toLowerCase()) || (map?.[m.id] ?? '').toLowerCase().includes(q.trim().toLowerCase()));
+  const counts = DIVISIONS.map((d) => [d, Object.values(map ?? {}).filter((x) => x === d).length] as const).filter(([, n]) => n > 0);
+  return (
+    <Modal
+      title="Divisions"
+      sub="Put each person in their division. The people pickers follow it: BD lead lists Business Development, executing lead lists Project Management and Account Management, and each kickoff team lists its own division."
+      wide
+      onClose={onClose}
+      footer={
+        <>
+          <span className="muted pj-small" style={{ marginRight: 'auto' }}>{counts.map(([d, n]) => `${d} ${n}`).join(' · ') || 'Nobody placed yet'}</span>
+          <button className="btn btn--quiet" onClick={onClose}>Cancel</button>
+          <button className="btn btn--primary" disabled={!map || busy} onClick={save}>Save</button>
+        </>
+      }
+    >
+      {err && <p className="auth__err">{err}</p>}
+      <input className="pj-in" style={{ height: 38, marginBottom: 12 }} aria-label="Find a person" placeholder="Find a person or division" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="pj-divs">
+        {map &&
+          shown.map((m) => (
+            <label key={m.id} className="pj-div">
+              <span>{m.name}<span className="muted pj-sub">{m.role === 'guest' ? 'Guest' : m.role === 'member' ? 'Member' : m.role === 'admin' ? 'Admin' : 'Owner'} · {m.email}</span></span>
+              <select aria-label={`Division of ${m.name}`} value={map[m.id] ?? ''} onChange={(e) => setMap((x) => { const n = { ...x }; if (e.target.value) n[m.id] = e.target.value; else delete n[m.id]; return n; })}>
+                <option value="">No division</option>
+                {DIVISIONS.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
+            </label>
+          ))}
       </div>
     </Modal>
   );
@@ -423,7 +527,6 @@ function BriefTab({ p, reload }: { p: Project; reload: () => void }) {
   const s = useStore();
   const name = useName();
   const spaces = useStore((x) => x.spaces);
-  const me = useMe();
   const edit = p.can.editBrief;
   const [b, setB] = useState<Brief>(p.brief);
   const [d, setD] = useState({ client: p.client, name: p.name, startMonth: p.startMonth, months: String(p.months), kickoffDate: p.kickoffDate ?? '', bdLeadId: p.bdLeadId, execLeadId: p.execLeadId, spaceId: p.spaceId ?? '' });
@@ -457,10 +560,26 @@ function BriefTab({ p, reload }: { p: Project; reload: () => void }) {
     }
   };
   const remove = async () => {
-    if (!confirm(`Delete ${p.name}? This cannot be undone.`)) return;
+    const typed = prompt(`Delete ${p.name} with its brief, kickoff, gaps, budget and history? This cannot be undone.\n\nType the project name to confirm:`);
+    if (typed === null) return;
+    if (typed.trim() !== p.name.trim()) {
+      s.toast('The name did not match. Nothing was deleted.');
+      return;
+    }
     try {
       await del(`/api/projects/${p.id}`);
       s.navigate({ kind: 'projects' });
+    } catch (e) {
+      s.toast((e as Error).message);
+    }
+  };
+
+  const setStage = async (stage: 'running' | 'closed') => {
+    if (stage === 'closed' && !confirm(`Close ${p.name}? It stays in the list as closed, and you can reopen it.`)) return;
+    try {
+      await patch(`/api/projects/${p.id}`, { stage });
+      s.toast(stage === 'closed' ? 'Project closed' : 'Project reopened');
+      reload();
     } catch (e) {
       s.toast((e as Error).message);
     }
@@ -472,7 +591,9 @@ function BriefTab({ p, reload }: { p: Project; reload: () => void }) {
         <div className="pj-bar">
           <span className="muted">{dirty ? 'You have unsaved changes.' : p.stage === 'brief' ? 'When the brief is complete, hand it over so the team leads can confirm.' : 'Changes to the brief are recorded in History.'}</span>
           <div className="pp__acts">
-            {p.stage === 'brief' && (me.role === 'owner' || me.role === 'admin') && <button className="btn btn--quiet" onClick={remove}>Delete</button>}
+            {p.can.admin && <button className="btn btn--quiet pj-danger" onClick={remove}><Trash2 className="ic" /> Delete project</button>}
+            {p.can.admin && p.stage === 'running' && <button className="btn btn--quiet" onClick={() => setStage('closed')}>Close project</button>}
+            {p.can.admin && p.stage === 'closed' && <button className="btn btn--quiet" onClick={() => setStage('running')}>Reopen</button>}
             <button className="btn btn--ghost" disabled={!dirty || busy} onClick={save}>Save brief</button>
             {p.stage === 'brief' && <button className="btn btn--primary" disabled={dirty} title={dirty ? 'Save first' : undefined} onClick={handOver}>Hand over for kickoff →</button>}
           </div>
@@ -493,8 +614,8 @@ function BriefTab({ p, reload }: { p: Project; reload: () => void }) {
                 <label className="fl"><span>Kickoff date</span><input type="date" value={d.kickoffDate} onChange={(e) => setD({ ...d, kickoffDate: e.target.value })} /></label>
               </div>
               <div className="row2">
-                <label className="fl"><span>BD lead</span><PersonSelect label="BD lead" value={d.bdLeadId} onChange={(v) => setD({ ...d, bdLeadId: v })} /></label>
-                <label className="fl"><span>Executing lead</span><PersonSelect label="Executing lead" value={d.execLeadId} onChange={(v) => setD({ ...d, execLeadId: v })} /></label>
+                <label className="fl"><span>BD lead</span><PersonSelect label="BD lead" divisions={BD_DIVISIONS} value={d.bdLeadId} onChange={(v) => setD({ ...d, bdLeadId: v })} /></label>
+                <label className="fl"><span>Executing lead</span><PersonSelect label="Executing lead" divisions={LEAD_DIVISIONS} value={d.execLeadId} onChange={(v) => setD({ ...d, execLeadId: v })} /></label>
               </div>
               <label className="fl"><span>K-OS space for the tasks</span>
                 <select value={d.spaceId} onChange={(e) => setD({ ...d, spaceId: e.target.value })}>
@@ -586,7 +707,7 @@ function KickoffTab({ p, reload }: { p: Project; reload: () => void }) {
   const [editing, setEditing] = useState(false);
   const [teams, setTeams] = useState(p.kickoff.map((t) => ({ id: t.id, team: t.team, leadId: t.leadId, na: t.status === 'na' })));
   const [gap, setGap] = useState({ role: '', plan: '' });
-  const canTeams = p.can.editBrief && (p.stage === 'brief' || p.stage === 'kickoff');
+  const canTeams = p.can.editBrief && (p.stage === 'brief' || p.stage === 'kickoff' || p.can.admin);
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     try {
       await fn();
@@ -600,7 +721,7 @@ function KickoffTab({ p, reload }: { p: Project; reload: () => void }) {
     await put(`/api/projects/${p.id}/teams`, { teams: teams.map((t) => ({ id: t.id, team: t.team, leadId: t.leadId, status: t.na ? 'na' : 'pending' })) });
     setEditing(false);
   }, 'Teams saved');
-  const PRESET = ['Account Management', 'Creative', 'Social Media', 'Advertising', 'KOL', 'SEO', 'IT'];
+  const PRESET = DIVISIONS.filter((d) => !['Management', 'Business Development', 'Finance', 'HR'].includes(d));
 
   return (
     <div className="pj-stack">
@@ -617,7 +738,7 @@ function KickoffTab({ p, reload }: { p: Project; reload: () => void }) {
                 {teams.map((t, i) => (
                   <tr key={t.id}>
                     <td><input className="pj-in" aria-label="Team" list="pj-teams" value={t.team} onChange={(e) => setTeams(teams.map((x, j) => (j === i ? { ...x, team: e.target.value } : x)))} /></td>
-                    <td><PersonSelect label="Lead" value={t.leadId} onChange={(v) => setTeams(teams.map((x, j) => (j === i ? { ...x, leadId: v } : x)))} /></td>
+                    <td><PersonSelect label="Lead" divisions={teamDivisions(t.team)} value={t.leadId} onChange={(v) => setTeams(teams.map((x, j) => (j === i ? { ...x, leadId: v } : x)))} /></td>
                     <td><input type="checkbox" aria-label="Not needed" checked={t.na} onChange={(e) => setTeams(teams.map((x, j) => (j === i ? { ...x, na: e.target.checked } : x)))} /></td>
                     <td><button className="icon-btn" aria-label="Remove team" onClick={() => setTeams(teams.filter((_, j) => j !== i))}><Trash2 className="ic" /></button></td>
                   </tr>
@@ -722,6 +843,7 @@ function BudgetTab({ p, reload }: { p: Project; reload: () => void }) {
   const [editing, setEditing] = useState(false);
   const [lines, setLines] = useState<EditLine[]>(p.lines.map(toEdit));
   const [note, setNote] = useState('');
+  const [importing, setImporting] = useState(false);
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     try {
       await fn();
@@ -755,7 +877,11 @@ function BudgetTab({ p, reload }: { p: Project; reload: () => void }) {
           {p.budgetNote && <div className="pj-small">Note: {p.budgetNote}</div>}
         </div>
         <div className="pp__acts">
-          {p.can.editBudget && !editing && <button className="btn btn--ghost" onClick={() => { setLines(p.lines.map(toEdit)); setEditing(true); }}>Edit draft</button>}
+          {p.can.editBudget && !editing && <button className="btn btn--primary" onClick={() => setImporting(true)}><Upload className="ic" /> Import COS</button>}
+          {p.can.editBudget && !editing && <button className="btn btn--ghost" onClick={() => { setLines(p.lines.map(toEdit)); setEditing(true); }}>{p.lines.length ? 'Edit draft' : 'Type lines in'}</button>}
+          {p.budgetStatus === 'locked' && p.can.admin && (
+            <button className="btn btn--quiet" onClick={() => { const n = prompt('Unlock the budget so it can be changed? It goes back to draft and must be approved again. Add a reason:', ''); if (n !== null) void run(() => post(`/api/projects/${p.id}/budget/unlock`, { note: n }), 'Budget unlocked'); }}>Unlock</button>
+          )}
           {p.budgetStatus === 'submitted' && (p.can.approveBudget || p.budgetSubmittedBy === me.id) && (
             <button className="btn btn--quiet" onClick={() => { const n = prompt(p.can.approveBudget ? 'What should be changed?' : 'Withdraw the budget? Add a note if you like.', ''); if (n !== null) void run(() => post(`/api/projects/${p.id}/budget/return`, { note: n }), p.can.approveBudget ? 'Returned for changes' : 'Withdrawn'); }}>{p.can.approveBudget ? 'Return' : 'Withdraw'}</button>
           )}
@@ -841,7 +967,141 @@ function BudgetTab({ p, reload }: { p: Project; reload: () => void }) {
           )}
         </>
       )}
+      {importing && <ImportCos p={p} onClose={() => setImporting(false)} onDone={() => { setImporting(false); reload(); }} />}
     </div>
+  );
+}
+
+function ImportCos({ p, onClose, onDone }: { p: Project; onClose: () => void; onDone: () => void }) {
+  const s = useStore();
+  const [mode, setMode] = useState<'file' | 'link'>('file');
+  const [file, setFile] = useState<File | null>(null);
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [pv, setPv] = useState<CosPreview | null>(null);
+
+  const read = async (sheet?: string) => {
+    setBusy(true);
+    setErr('');
+    try {
+      let r: CosPreview;
+      if (mode === 'file') {
+        if (!file) throw new Error('Choose the COS file first.');
+        const fd = new FormData();
+        fd.append('file', file, file.name);
+        if (sheet) fd.append('sheet', sheet);
+        const res = await fetch(`/api/projects/${p.id}/cos`, { method: 'POST', body: fd, credentials: 'same-origin' });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error((body as { message?: string }).message || (res.status === 413 ? 'That file is too big.' : 'K-OS could not read that file.'));
+        r = body as CosPreview;
+      } else {
+        r = await post<CosPreview>(`/api/projects/${p.id}/cos`, { url, sheet });
+      }
+      setPv(r);
+    } catch (e) {
+      setErr((e as Error).message);
+      setPv(null);
+    }
+    setBusy(false);
+  };
+  const use = async () => {
+    if (!pv) return;
+    setBusy(true);
+    try {
+      await put(`/api/projects/${p.id}/lines`, { lines: pv.lines, source: `${pv.fileName} · ${pv.sheet}` });
+      s.toast(`${pv.lines.length} lines saved to the draft budget. Check them, then submit.`);
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  };
+  const grand = pv ? pv.lines.reduce((a, l) => a + l.planned, 0) : 0;
+  return (
+    <Modal
+      title="Import COS"
+      sub="Upload the COS spreadsheet or paste its Google Sheets link. K-OS reads the four cost blocks; you check the lines before they are saved to the draft budget."
+      wide
+      onClose={onClose}
+      footer={
+        pv ? (
+          <>
+            <button className="btn btn--quiet" onClick={() => setPv(null)}>Back</button>
+            <button className="btn btn--primary" disabled={busy} onClick={use}>Use these {pv.lines.length} lines</button>
+          </>
+        ) : (
+          <>
+            <button className="btn btn--quiet" onClick={onClose}>Cancel</button>
+            <button className="btn btn--primary" disabled={busy || (mode === 'file' ? !file : !url.trim())} onClick={() => read()}>{busy ? 'Reading…' : 'Read COS'}</button>
+          </>
+        )
+      }
+    >
+      {!pv && (
+        <div className="pj-form">
+          <div className="pj-seg" role="tablist">
+            <button role="tab" aria-selected={mode === 'file'} className={cx(mode === 'file' && 'is-on')} onClick={() => setMode('file')}><Upload className="ic" /> Upload file</button>
+            <button role="tab" aria-selected={mode === 'link'} className={cx(mode === 'link' && 'is-on')} onClick={() => setMode('link')}><FileSpreadsheet className="ic" /> Google Sheet link</button>
+          </div>
+          {mode === 'file' ? (
+            <label className="pj-drop">
+              <input type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              <Upload className="ic" />
+              <b>{file ? file.name : 'Choose the COS file (.xlsx)'}</b>
+              <span className="muted">{file ? `${Math.round(file.size / 1024)} KB` : 'Excel file with a COS tab. Old .xls files: save as .xlsx first.'}</span>
+            </label>
+          ) : (
+            <label className="fl"><span>Google Sheets link</span><input type="text" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/…" /></label>
+          )}
+          {mode === 'link' && <p className="muted pj-small">K-OS opens the sheet with the Google account connected on the Google Drive page, so the sheet must be shared with that account.</p>}
+          {p.lines.length > 0 && <p className="muted pj-small">The {p.lines.length} lines in the draft now will be replaced when you use the imported ones.</p>}
+          {err && <p className="auth__err">{err}</p>}
+        </div>
+      )}
+      {pv && (
+        <div className="pj-stack" style={{ gap: 14 }}>
+          <div className="pj-cosmeta">
+            <span><b>{pv.fileName}</b></span>
+            {pv.sheets.length > 1 ? (
+              <label className="pj-cosmeta__sheet">Tab
+                <select value={pv.sheet} disabled={busy} onChange={(e) => void read(e.target.value)}>{pv.sheets.map((x) => <option key={x} value={x}>{x}</option>)}</select>
+              </label>
+            ) : (
+              <span className="muted">Tab: {pv.sheet}</span>
+            )}
+            {pv.quoteNo && <span className="muted">Quote {pv.quoteNo}</span>}
+            {pv.revenue !== null && <span className="muted">COS revenue {rp(pv.revenue)} (with VAT)</span>}
+          </div>
+          {pv.warnings.map((w, i) => (
+            <div key={i} className="pj-warn"><AlertTriangle className="ic" /> {w}</div>
+          ))}
+          {BLOCKS.map((b) => {
+            const ls = pv.lines.filter((l) => l.block === b.id);
+            return (
+              <div key={b.id}>
+                <div className="pj-cos-h"><b>{b.label}</b><span className="muted">{ls.length ? rp(pv.totals[b.id]) : 'Nothing found'}</span></div>
+                {ls.length > 0 && (
+                  <table className="tbl pj-rows pj-cos">
+                    <tbody>
+                      {ls.map((l, i) => (
+                        <tr key={i}>
+                          <td>{l.item}{l.team && <span className="muted"> · {l.team}</span>}</td>
+                          <td className="muted">{rp(l.unitCost)} × {l.qty} {l.unit}</td>
+                          <td className="num">{num(l.planned)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            );
+          })}
+          <div className="pj-cos-h pj-cos-total"><b>Total COS</b><b>{rp(grand)}</b></div>
+          {err && <p className="auth__err">{err}</p>}
+        </div>
+      )}
+    </Modal>
   );
 }
 

@@ -520,6 +520,8 @@ export const webhookDeliveries = pgTable('webhook_deliveries', {
 export const projectSettings = pgTable('project_settings', {
   workspaceId: text('workspace_id').primaryKey(),
   moneyViewers: jsonb('money_viewers').notNull().$type<string[]>().default([]),
+  /** memberId → division, e.g. "Business Development". */
+  divisions: jsonb('divisions').notNull().$type<Record<string, string>>().default({}),
 });
 
 export const projects = pgTable(

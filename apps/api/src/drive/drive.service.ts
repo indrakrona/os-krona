@@ -99,6 +99,21 @@ export class DriveService implements OnModuleInit, OnModuleDestroy {
     return client;
   }
 
+  /** Read a spreadsheet from a Google link with the connected account (read only). */
+  async readSpreadsheet(ws: string, id: string) {
+    const a = await this.account(ws);
+    if (!a) throw new DriveError('Google Drive is not connected. An owner connects it on the Google Drive page, or upload the .xlsx file instead.');
+    const client = await this.client(a);
+    try {
+      return await client.spreadsheet(id);
+    } catch (e) {
+      const err = e as DriveError;
+      if (err.status === 404 || err.status === 403)
+        throw new DriveError(`K-OS cannot open that sheet. Make sure it is shared with ${a.email}. If it is, an owner needs to press Reconnect once on the Google Drive page, with the same Google account, so K-OS may read sheets.`, err.status);
+      throw err;
+    }
+  }
+
   // Connecting ---------------------------------------------------------------
 
   async connectUrl(me: MemberRow) {
