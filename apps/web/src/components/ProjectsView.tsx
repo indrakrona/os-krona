@@ -721,7 +721,7 @@ function KickoffTab({ p, reload }: { p: Project; reload: () => void }) {
     await put(`/api/projects/${p.id}/teams`, { teams: teams.map((t) => ({ id: t.id, team: t.team, leadId: t.leadId, status: t.na ? 'na' : 'pending' })) });
     setEditing(false);
   }, 'Teams saved');
-  const PRESET = DIVISIONS.filter((d) => !['Management', 'Business Development', 'Finance', 'HR'].includes(d));
+  const PRESET = DIVISIONS.filter((d) => !['Management', 'Business Development', 'Finance', 'HR', 'Legal', 'Freelancer', 'Vendor'].includes(d));
 
   return (
     <div className="pj-stack">

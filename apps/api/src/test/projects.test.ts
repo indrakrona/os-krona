@@ -232,6 +232,9 @@ test('owners and admins put people in divisions; the list carries them for the p
   assert.deepEqual(r.body.divisions, { [ids.bd]: 'Business Development', [ids.exec]: 'Project Management', [ids.guest]: 'Creative' });
   assert.deepEqual(r.body.moneyViewers, [ids.bd], 'changing divisions keeps the money list');
   assert.equal((await exec.get('/api/projects')).body.divisions[ids.bd], 'Business Development');
+  const more = await owner.put('/api/projects/settings', { divisions: { ...r.body.divisions, [ids.outsider]: 'Legal', [ids.lead]: 'Strategic' } });
+  assert.equal(more.status, 200);
+  assert.equal(more.body.divisions[ids.outsider], 'Legal');
 });
 
 test('owners and admins can still change a running project: teams, stage, budget, delete', async () => {
