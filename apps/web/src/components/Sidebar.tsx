@@ -134,7 +134,7 @@ export function Sidebar() {
           <button className={cx('nav-item', s.route.kind === 'everything' && 'is-on')} onClick={() => go({ kind: 'everything' })}>
             <Layers className="ic" /> Everything
           </button>
-          {SERVER && me.role !== 'guest' && !s.previewAs && (
+          {SERVER && !s.previewAs && (
             <button className={cx('nav-item', (s.route.kind === 'projects' || s.route.kind === 'project') && 'is-on')} onClick={() => go({ kind: 'projects' })}>
               <Briefcase className="ic" /> Client projects
             </button>

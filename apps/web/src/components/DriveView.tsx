@@ -75,7 +75,7 @@ export function DriveView() {
               <h2>Not connected</h2>
               {owner ? (
                 <>
-                  <p>You will sign in with Google and allow K-OS to create and manage its own folders and files. K-OS cannot see anything else in your Drive.</p>
+                  <p>You will sign in with Google and allow K-OS to create and manage its own folders and files, and to read (never change) other files you open in K-OS, such as a COS Google Sheet imported into a client project.</p>
                   <button className="btn btn--primary" onClick={connect}>Connect Google Drive</button>
                   <button type="button" className="auth__link" onClick={() => setEditing(true)}>Change the Google client ({st.clientId})</button>
                 </>

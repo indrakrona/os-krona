@@ -3,6 +3,10 @@ import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { schema, type DB } from '../db';
 import { DB_TOKEN, bad, fail, forbidden, notFound, str, type MemberRow } from './base';
 import { cleanId, uid } from '../domain/logic';
+import { readCos, googleFileId, CosError } from './cos';
+import { DriveService } from '../drive/drive.service';
+import { DriveError } from '../drive/google';
+import { DIVISIONS } from '../domain/types';
 import type { Brief, BudgetBlock, BudgetLine, KickoffTeam, Project, ProjectSummary, ResourceGap } from '../domain/types';
 
 type ProjectRow = typeof schema.projects.$inferSelect;
@@ -85,12 +89,15 @@ interface Who {
  */
 @Injectable()
 export class ProjectsService {
-  constructor(@Inject(DB_TOKEN) private db: DB) {}
+  constructor(
+    @Inject(DB_TOKEN) private db: DB,
+    private drive: DriveService,
+  ) {}
 
+  /** Guests see only the projects they lead or confirm for, never money. */
   private async who(me: MemberRow): Promise<Who> {
-    if (me.role === 'guest') throw forbidden('Guests cannot open client projects');
     const [st] = await this.db.select().from(schema.projectSettings).where(eq(schema.projectSettings.workspaceId, me.workspaceId));
-    return { me, admin: me.role === 'owner' || me.role === 'admin', moneyList: !!st?.moneyViewers.includes(me.id) };
+    return { me, admin: me.role === 'owner' || me.role === 'admin', moneyList: me.role !== 'guest' && !!st?.moneyViewers.includes(me.id) };
   }
 
   private async teams(projectIds: string[]) {
@@ -110,6 +117,7 @@ export class ProjectsService {
       editBrief: office,
       editBudget: p.budgetStatus === 'draft' && (office || exec),
       approveBudget: w.admin && p.budgetStatus === 'submitted',
+      admin: w.admin,
       confirmFor: teams.filter((t) => w.admin || exec || t.leadId === w.me.id).map((t) => t.id),
     };
   }
@@ -144,8 +152,9 @@ export class ProjectsService {
     };
   }
 
-  async list(me: MemberRow): Promise<{ projects: ProjectSummary[]; canCreate: boolean; canManageMoneyList: boolean }> {
+  async list(me: MemberRow): Promise<{ projects: ProjectSummary[]; canCreate: boolean; canManageMoneyList: boolean; divisions: Record<string, string> }> {
     const w = await this.who(me);
+    const [st] = await this.db.select({ divisions: schema.projectSettings.divisions }).from(schema.projectSettings).where(eq(schema.projectSettings.workspaceId, me.workspaceId));
     const all = await this.db.select().from(schema.projects).where(eq(schema.projects.workspaceId, me.workspaceId)).orderBy(asc(schema.projects.client), asc(schema.projects.name));
     const teams = await this.teams(all.map((p) => p.id));
     const gaps = all.length ? await this.db.select({ projectId: schema.projectGaps.projectId }).from(schema.projectGaps).where(and(inArray(schema.projectGaps.projectId, all.map((p) => p.id)), eq(schema.projectGaps.status, 'open'))) : [];
@@ -154,6 +163,8 @@ export class ProjectsService {
       projects: mine.map((p) => this.summary(p, teams.filter((t) => t.projectId === p.id), gaps.filter((g) => g.projectId === p.id).length)),
       canCreate: w.admin || w.moneyList,
       canManageMoneyList: w.admin,
+      // Who belongs to which division, to narrow the people pickers. Not secret: only names a division.
+      divisions: me.role === 'guest' ? {} : (st?.divisions ?? {}),
     };
   }
 
@@ -195,13 +206,17 @@ export class ProjectsService {
     if (!id) return null;
     const [m] = await this.db.select({ id: schema.members.id, role: schema.members.role }).from(schema.members).where(and(eq(schema.members.id, id), eq(schema.members.workspaceId, ws)));
     if (!m) throw bad('That person is not in this workspace');
-    if (m.role === 'guest') throw bad('A guest cannot lead a client project');
     return m.id;
   }
 
   /** The editable facts of a project, from a create or update body. Only keys present are returned. */
   private async fields(me: MemberRow, raw: B, seeMoney: boolean) {
     const set: Partial<typeof schema.projects.$inferInsert> = {};
+    if ('stage' in raw) {
+      if (me.role !== 'owner' && me.role !== 'admin') throw forbidden('Only owners and admins can close or reopen a project');
+      if (raw.stage !== 'running' && raw.stage !== 'closed') throw bad('A project can be set to running or closed');
+      set.stage = raw.stage;
+    }
     if ('client' in raw) set.client = str(raw.client, 120).trim() || undefined;
     if ('name' in raw) set.name = str(raw.name, 120).trim() || undefined;
     if ('kind' in raw) {
@@ -292,15 +307,15 @@ export class ProjectsService {
     const set = await this.fields(me, raw, can.seeMoney);
     if (!Object.keys(set).length) return { ok: true };
     await this.saveRow(p.id, set);
-    const what = Object.keys(set).map((k) => (k.startsWith('quote') || k === 'vatRate' ? 'quotation' : k === 'brief' ? 'brief' : 'details'));
-    await this.log(p.id, me.id, `changed the ${[...new Set(what)].join(' and ')}`);
+    if (set.stage && set.stage !== p.stage && (p.stage === 'brief' || p.stage === 'kickoff')) throw bad('Kickoff is not finished yet');
+    const what = Object.keys(set).map((k) => (k.startsWith('quote') || k === 'vatRate' ? 'quotation' : k === 'brief' ? 'brief' : k === 'stage' ? 'stage' : 'details'));
+    await this.log(p.id, me.id, set.stage && set.stage !== p.stage ? (set.stage === 'closed' ? 'closed the project' : 'reopened the project') : `changed the ${[...new Set(what)].join(' and ')}`);
     return { ok: true };
   }
 
   async remove(me: MemberRow, id: string) {
     const { w, p } = await this.load(me, id);
     if (!w.admin) throw forbidden('Only owners and admins can delete a project');
-    if (p.stage !== 'brief') throw bad('A project that has reached kickoff cannot be deleted');
     for (const t of [schema.projectTeams, schema.projectGaps, schema.budgetLines, schema.projectEvents]) await this.db.delete(t).where(eq(t.projectId, p.id));
     await this.db.delete(schema.projects).where(eq(schema.projects.id, p.id));
     return { ok: true };
@@ -321,9 +336,9 @@ export class ProjectsService {
 
   /** Set the executing teams. Confirmations stay with teams that keep their id. */
   async setTeams(me: MemberRow, id: string, raw: unknown) {
-    const { p, teams, can } = await this.load(me, id);
+    const { w, p, teams, can } = await this.load(me, id);
     if (!can.editBrief) throw forbidden('Only management, Finance and the BD lead can choose the teams');
-    if (p.stage === 'running' || p.stage === 'closed') throw bad('Kickoff is finished; the teams are set');
+    if ((p.stage === 'running' || p.stage === 'closed') && !w.admin) throw bad('Kickoff is finished; only owners and admins can change the teams now');
     const input = Array.isArray(raw) ? raw.slice(0, 20) : [];
     const keep = new Map(teams.map((t) => [t.id, t]));
     const next: (typeof schema.projectTeams.$inferInsert)[] = [];
@@ -388,7 +403,7 @@ export class ProjectsService {
   }
 
   /** Replace the draft budget lines. Only while the budget is a draft. */
-  async setLines(me: MemberRow, id: string, raw: unknown) {
+  async setLines(me: MemberRow, id: string, raw: unknown, source?: unknown) {
     const { w, p, can } = await this.load(me, id);
     if (p.budgetStatus !== 'draft') throw bad(p.budgetStatus === 'locked' ? 'The budget is locked. Changes go through an extra budget request.' : 'The budget is waiting for approval. Withdraw it to make changes.');
     if (!can.editBudget) throw forbidden('Only BD, management or the executing lead can draft the budget');
@@ -409,7 +424,8 @@ export class ProjectsService {
     if (lines.length) await this.db.insert(schema.budgetLines).values(lines);
     const office = w.admin || w.moneyList || p.bdLeadId === me.id;
     await this.db.update(schema.projects).set({ budgetSource: office ? 'cos' : 'exec' }).where(eq(schema.projects.id, p.id));
-    await this.log(p.id, me.id, `edited the draft budget (${lines.length} lines)`);
+    const from = str(source, 160).trim();
+    await this.log(p.id, me.id, from ? `imported the COS from ${from} (${lines.length} lines)` : `edited the draft budget (${lines.length} lines)`);
     return { ok: true };
   }
 
@@ -444,21 +460,87 @@ export class ProjectsService {
     return { ok: true };
   }
 
+  /** Management reopens a locked budget to change it. Logged. */
+  async unlockBudget(me: MemberRow, id: string, raw: B) {
+    const { w, p } = await this.load(me, id);
+    if (!w.admin) throw forbidden('Only owners and admins can unlock a budget');
+    if (p.budgetStatus !== 'locked') throw bad('The budget is not locked');
+    const note = str(raw.note, 500).trim();
+    await this.db.update(schema.projects).set({ budgetStatus: 'draft', budgetNote: note, budgetApprovedBy: null, budgetApprovedAt: null }).where(eq(schema.projects.id, p.id));
+    await this.log(p.id, me.id, `unlocked the budget${note ? `: ${note}` : ''}`);
+    return { ok: true };
+  }
+
+  /** Read a COS from an uploaded .xlsx or a Google Sheets link. Nothing is saved: BD checks the lines, then saves them. */
+  async previewCos(me: MemberRow, id: string, input: { file?: { buffer: Buffer; originalname: string }; url?: unknown; sheet?: unknown }) {
+    const { p, can } = await this.load(me, id);
+    if (!can.editBudget) throw forbidden(p.budgetStatus === 'draft' ? 'Only BD, management or the executing lead can draft the budget' : 'The budget is not a draft. Unlock or withdraw it first.');
+    const sheet = str(input.sheet, 120) || undefined;
+    let buf: Buffer;
+    let name: string;
+    if (input.file) {
+      buf = input.file.buffer;
+      name = str(input.file.originalname, 200) || 'the uploaded file';
+    } else {
+      const fid = googleFileId(str(input.url, 600));
+      if (!fid) throw bad('Paste the Google Sheets link (docs.google.com/spreadsheets/d/…), or upload the .xlsx file.');
+      try {
+        ({ buf, name } = await this.drive.readSpreadsheet(me.workspaceId, fid));
+      } catch (e) {
+        if (e instanceof DriveError) throw bad(e.message);
+        throw e;
+      }
+    }
+    try {
+      const preview = await readCos(buf, name, sheet);
+      const warnings = [...preview.warnings];
+      const vat = p.vatRate ?? 11;
+      if (preview.revenue && p.quoteAmount > 0) {
+        const signed = Math.round(p.quoteAmount * (1 + vat / 100));
+        if (Math.abs(preview.revenue - signed) > 1000 && Math.abs(preview.revenue - p.quoteAmount) > 1000)
+          warnings.unshift(`This COS was made for a revenue of Rp ${preview.revenue.toLocaleString('en-US')}, but the signed quotation is Rp ${signed.toLocaleString('en-US')} with VAT. It may be for an earlier version of the quotation.`);
+      }
+      if (preview.quoteNo && p.quoteNo && preview.quoteNo !== p.quoteNo) warnings.unshift(`This COS is for quotation ${preview.quoteNo}; this project is ${p.quoteNo}.`);
+      // The revenue is a price: only people who may see money get it.
+      return { ...preview, revenue: can.seeMoney ? preview.revenue : null, warnings: can.seeMoney ? warnings : warnings.filter((x) => !x.startsWith('This COS was made for a revenue')) };
+    } catch (e) {
+      if (e instanceof CosError) throw bad(e.message);
+      throw e;
+    }
+  }
+
   async settings(me: MemberRow) {
     const w = await this.who(me);
     if (!w.admin) throw forbidden('Only owners and admins can see who views money');
     const [st] = await this.db.select().from(schema.projectSettings).where(eq(schema.projectSettings.workspaceId, me.workspaceId));
-    return { moneyViewers: st?.moneyViewers ?? [] };
+    return { moneyViewers: st?.moneyViewers ?? [], divisions: st?.divisions ?? {} };
   }
 
   async setSettings(me: MemberRow, raw: B) {
     const w = await this.who(me);
-    if (!w.admin) throw forbidden('Only owners and admins can choose who views money');
-    const ids = Array.isArray(raw.moneyViewers) ? [...new Set(raw.moneyViewers.slice(0, 100).map((x) => str(x, 64)))] : [];
-    const real = ids.length ? await this.db.select({ id: schema.members.id, role: schema.members.role }).from(schema.members).where(and(eq(schema.members.workspaceId, me.workspaceId), inArray(schema.members.id, ids))) : [];
-    if (real.some((m) => m.role === 'guest')) throw bad('Guests cannot see money');
-    const moneyViewers = real.map((m) => m.id);
-    await this.db.insert(schema.projectSettings).values({ workspaceId: me.workspaceId, moneyViewers }).onConflictDoUpdate({ target: schema.projectSettings.workspaceId, set: { moneyViewers } });
-    return { moneyViewers };
+    if (!w.admin) throw forbidden('Only owners and admins can change these settings');
+    const [st] = await this.db.select().from(schema.projectSettings).where(eq(schema.projectSettings.workspaceId, me.workspaceId));
+    let moneyViewers = st?.moneyViewers ?? [];
+    let divisions = st?.divisions ?? {};
+    if ('moneyViewers' in raw) {
+      const ids = Array.isArray(raw.moneyViewers) ? [...new Set(raw.moneyViewers.slice(0, 100).map((x) => str(x, 64)))] : [];
+      const real = ids.length ? await this.db.select({ id: schema.members.id, role: schema.members.role }).from(schema.members).where(and(eq(schema.members.workspaceId, me.workspaceId), inArray(schema.members.id, ids))) : [];
+      if (real.some((m) => m.role === 'guest')) throw bad('Guests cannot see money. Make them a member first.');
+      moneyViewers = real.map((m) => m.id);
+    }
+    if ('divisions' in raw) {
+      const input = raw.divisions && typeof raw.divisions === 'object' ? Object.entries(raw.divisions as B).slice(0, 2000) : [];
+      const ids = input.map(([k]) => str(k, 64)).filter(Boolean);
+      const real = new Set(ids.length ? (await this.db.select({ id: schema.members.id }).from(schema.members).where(and(eq(schema.members.workspaceId, me.workspaceId), inArray(schema.members.id, ids)))).map((m) => m.id) : []);
+      divisions = {};
+      for (const [k, v] of input) {
+        const d = str(v, 60);
+        if (!d || !real.has(k)) continue;
+        if (!(DIVISIONS as readonly string[]).includes(d)) throw bad(`"${d}" is not a division`);
+        divisions[k] = d;
+      }
+    }
+    await this.db.insert(schema.projectSettings).values({ workspaceId: me.workspaceId, moneyViewers, divisions }).onConflictDoUpdate({ target: schema.projectSettings.workspaceId, set: { moneyViewers, divisions } });
+    return { moneyViewers, divisions };
   }
 }

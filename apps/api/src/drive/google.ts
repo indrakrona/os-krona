@@ -1,8 +1,10 @@
 import { createReadStream, statSync } from 'fs';
 import { Readable } from 'stream';
 
-/** Only files and folders K-OS creates. K-OS cannot see the rest of the Drive. */
+/** Files and folders K-OS creates: K-OS writes only to these. */
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+/** Read-only access to the rest of the Drive, so a COS Google Sheet can be read from its link. K-OS never changes those files. */
+export const READ_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN = 'https://oauth2.googleapis.com/token';
 const API = 'https://www.googleapis.com/drive/v3';
@@ -36,7 +38,7 @@ export function authUrl(app: GoogleApp, redirectUri: string, state: string) {
     client_id: app.clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: `${DRIVE_SCOPE} openid email`,
+    scope: `${DRIVE_SCOPE} ${READ_SCOPE} openid email`,
     access_type: 'offline',
     prompt: 'consent',
     include_granted_scopes: 'true',
@@ -166,5 +168,18 @@ export class DriveClient {
 
   async download(id: string): Promise<Response> {
     return this.call(`${API}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`);
+  }
+
+  /** A spreadsheet as .xlsx bytes: a Google Sheet is exported, an uploaded Excel file is downloaded. Read only. */
+  async spreadsheet(id: string): Promise<{ name: string; buf: Buffer }> {
+    const f = encodeURIComponent(id);
+    const meta = (await (await this.call(`${API}/files/${f}?fields=name,mimeType,size&supportsAllDrives=true`)).json()) as { name: string; mimeType: string; size?: string };
+    let res: Response;
+    if (meta.mimeType === 'application/vnd.google-apps.spreadsheet') res = await this.call(`${API}/files/${f}/export?mimeType=${encodeURIComponent('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}`);
+    else if (/spreadsheetml|ms-excel/.test(meta.mimeType)) {
+      if (Number(meta.size ?? 0) > 15 * 1024 * 1024) throw new DriveError('That file is larger than 15 MB.');
+      res = await this.call(`${API}/files/${f}?alt=media&supportsAllDrives=true`);
+    } else throw new DriveError('That link is not a spreadsheet.');
+    return { name: meta.name, buf: Buffer.from(await res.arrayBuffer()) };
   }
 }

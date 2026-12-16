@@ -69,7 +69,12 @@ Sharing levels per space, folder or list: Can view, Can comment, Can edit, Full 
 1. BD (or management) starts a project from the signed quotation: client, period, kickoff date, executing lead, quote number, version and amount before VAT.
 2. BD writes the brief (scope, deliverables, KPI targets, roles, what the client must provide, links), chooses the executing teams and their leads, then hands it over.
 3. Each team lead confirms the handover. There is no reject: a lead who is short of people raises a resource gap. When every team has confirmed (or is marked not needed), the project is running.
-4. The budget lines follow the COS blocks: team deployment, variable cost, fixed / operational cost, indirect roles. BD drafts them from the COS, or the executing lead drafts them from the quotation. Someone submits; an owner or admin approves and the budget locks.
+4. The budget lines follow the COS blocks: team deployment, variable cost, fixed / operational cost, indirect roles. **Import COS** reads them from the COS spreadsheet (an uploaded .xlsx, or the Google Sheets link) and shows them to check before they are saved; it warns when the COS was made for a different revenue than the signed quotation. Lines can also be typed in. Someone submits; an owner or admin approves and the budget locks.
+5. Owners and admins can still change a running project: edit the teams, unlock the budget, close or reopen it, or delete it (typing its name to confirm).
+
+**Divisions** (owners and admins): put each person in their division. The BD lead picker lists Business Development, the executing lead picker lists Project Management and Account Management, and a kickoff team's lead picker lists that team's division. Guests can lead a team or a project and see that project, never its price.
+
+Reading a Google Sheet link uses the Google account connected on the Google Drive page, with read-only access. If Drive was connected before this, an owner presses **Reconnect** there once (same Google account) to allow it.
 
 | Who | Sees |
 | --- | --- |
@@ -77,7 +82,7 @@ Sharing levels per space, folder or list: Can view, Can comment, Can edit, Full 
 | People on the money list (**Who sees money**: Finance, BD) | Every project, prices and margin. They can start projects. |
 | A project's BD lead | That project, with its price. |
 | Its executing lead and team leads | That project and its budget lines, never the price or margin. |
-| Other members | Nothing. Guests never see client projects. |
+| Other members and guests | Nothing. |
 
 Every change is kept in the project's History. Amounts are whole rupiah; "4.500.000" and "4,500,000" both read as 4,500,000.
 

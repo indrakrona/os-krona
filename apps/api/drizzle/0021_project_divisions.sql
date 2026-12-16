@@ -1,0 +1,1 @@
+ALTER TABLE "project_settings" ADD COLUMN "divisions" jsonb DEFAULT '{}'::jsonb NOT NULL;
