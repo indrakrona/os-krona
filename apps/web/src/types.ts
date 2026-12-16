@@ -243,7 +243,7 @@ export interface Prefs {
 /* ---------- Client projects: handover from BD, kickoff, budget ---------- */
 
 /** Krona's divisions. Each person belongs to one; the people pickers in client projects follow them. */
-export const DIVISIONS = ['Management', 'Business Development', 'Project Management', 'Account Management', 'Creative', 'Social Media', 'Advertising', 'KOL', 'SEO', 'IT', 'Finance', 'HR'] as const;
+export const DIVISIONS = ['Management', 'Business Development', 'Project Management', 'Account Management', 'Strategic', 'Creative', 'Social Media', 'Advertising', 'KOL', 'SEO', 'IT', 'Finance', 'HR', 'Legal', 'Freelancer', 'Vendor'] as const;
 export type Division = (typeof DIVISIONS)[number];
 
 export type ProjectKind = 'retainer' | 'oneoff';
